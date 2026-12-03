@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import type { MovementEventType } from "@/lib/item-history";
 
 export function roundQty(qty: number, decimalsAllowed = 0): number {
   const d = Math.max(0, Math.min(6, decimalsAllowed));
@@ -54,6 +55,7 @@ export async function adjustInventoryLevel(params: {
   companyId: string;
   itemId: string;
   locationId: string;
+  toLocationId?: string | null;
   lotId?: string | null;
   serialId?: string | null;
   delta: number;
@@ -61,10 +63,82 @@ export async function adjustInventoryLevel(params: {
   txnDate: string;
   txnRef: string;
   transactionId?: string | null;
+  txnLineId?: string | null;
+  eventType?: MovementEventType | string;
+  entityType?: string | null;
+  entityId?: string | null;
+  entityName?: string | null;
+  skipMovementLog?: boolean;
 }): Promise<void> {
-  const { companyId, itemId, locationId, lotId = null, serialId = null, delta, unitCost, txnDate, txnRef, transactionId = null } = params;
+  const {
+    companyId,
+    itemId,
+    locationId,
+    toLocationId = null,
+    lotId = null,
+    serialId = null,
+    delta,
+    unitCost,
+    txnDate,
+    txnRef,
+    transactionId = null,
+    txnLineId = null,
+    eventType,
+    entityType = null,
+    entityId = null,
+    entityName = null,
+    skipMovementLog = false,
+  } = params;
 
-  // Find existing inventory_levels row
+  const inferredEvent: string =
+    eventType ??
+    (txnRef.startsWith("SHP")
+      ? "shipment"
+      : txnRef.startsWith("RCV")
+        ? "receipt"
+        : txnRef.startsWith("SR")
+          ? "sales_receipt"
+          : txnRef.startsWith("TRF")
+            ? "transfer"
+            : txnRef.startsWith("BLD")
+              ? delta >= 0
+                ? "build_produce"
+                : "build_consume"
+              : txnRef.startsWith("RET")
+                ? "return"
+                : txnRef.startsWith("VRT")
+                  ? "vendor_return"
+                  : txnRef.startsWith("RMA")
+                    ? "rma"
+                    : "adjustment");
+
+  // Prefer single atomic SQL function when migration is applied
+  const rpcRes = await supabase.rpc("record_inventory_movement" as any, {
+    p_company_id: companyId,
+    p_item_id: itemId,
+    p_location_id: locationId,
+    p_to_location_id: toLocationId,
+    p_lot_id: lotId,
+    p_serial_id: serialId,
+    p_delta: delta,
+    p_unit_cost: unitCost ?? null,
+    p_txn_date: txnDate,
+    p_ref_no: txnRef,
+    p_txn_id: transactionId,
+    p_txn_line_id: txnLineId,
+    p_event_type: inferredEvent,
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+    p_entity_name: entityName,
+    p_skip_movement_log: skipMovementLog,
+  });
+
+  if (!rpcRes.error) return;
+  if (!/record_inventory_movement|does not exist|schema cache/i.test(rpcRes.error.message)) {
+    throw rpcRes.error;
+  }
+
+  // Fallback when migration is not yet applied
   let q = supabase
     .from("inventory_levels")
     .select("id, qty")

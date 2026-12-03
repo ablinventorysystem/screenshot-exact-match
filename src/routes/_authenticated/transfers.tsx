@@ -197,10 +197,13 @@ function CreateTransferDrawer({
         companyId,
         itemId: it.id,
         locationId: fromId,
+        toLocationId: toId,
         delta: -q,
+        unitCost: Number(it.cost ?? 0),
         txnDate: todayISO(),
         txnRef: "TRANSFER-OUT",
         transactionId: trId,
+        eventType: "transfer",
       });
       toast.success("Transfer created (In transit)");
       onOpenChange(false);
@@ -298,6 +301,8 @@ function TransferReceiveDialog({ transferId, onClose, onDone }: { transferId: st
           txnDate: todayISO(),
           txnRef: `TR-IN-${q.data.txn.ref_no}`,
           transactionId: transferId,
+          eventType: "transfer",
+          skipMovementLog: true,
         });
         await supabase.from("transaction_lines").update({ qty_received: Number(l.qty_received ?? 0) + add }).eq("id", l.id);
       }

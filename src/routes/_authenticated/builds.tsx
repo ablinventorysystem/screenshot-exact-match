@@ -219,6 +219,7 @@ function CreateBuildDrawer({
           txnDate: todayISO(),
           txnRef: `BLD-${proc.code}`,
           transactionId: buildId,
+          eventType: "build_consume",
         });
       }
 
@@ -248,6 +249,7 @@ function CreateBuildDrawer({
           txnDate: todayISO(),
           txnRef: `BLD-${proc.code}`,
           transactionId: buildId,
+          eventType: "build_produce",
         });
       }
 
@@ -261,6 +263,7 @@ function CreateBuildDrawer({
           txnDate: todayISO(),
           txnRef: `BLD-${proc.code}`,
           transactionId: buildId,
+          eventType: "build_produce",
         });
       }
 
