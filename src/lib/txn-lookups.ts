@@ -135,14 +135,18 @@ export async function writeAuditLog(
 ) {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    await supabase.from("audit_log").insert({
+    const payload: Record<string, unknown> = {
       company_id: companyId,
       user_id: user?.id ?? null,
       action,
-      entity_type: entityType,
-      entity_id: entityId,
-      details: details ?? {},
-    } as any);
+      table_name: entityType,
+      record_id: entityId,
+      data: {
+        ...(details ?? {}),
+        user_email: user?.email ?? null,
+      },
+    };
+    await supabase.from("audit_log").insert(payload as any);
   } catch {
     // Non-blocking audit log
   }
