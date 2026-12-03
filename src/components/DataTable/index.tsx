@@ -22,6 +22,7 @@ export interface Action<T> {
   onSelect: (rows: T[]) => void | Promise<void>;
   separatorBefore?: boolean | undefined;
   disabled?: ((row: T) => boolean) | undefined;
+  tooltip?: string | ((row: T) => string | undefined) | undefined;
 }
 
 interface Props<T extends { id: string }> {
@@ -164,8 +165,8 @@ export function DataTable<T extends { id: string }>(p: Props<T>) {
                   {cols.map((c, i) => (
                     <td key={c.key} className={cn("max-w-[240px] px-3 py-1.5", i === 0 && cn("sticky left-0 z-10", zebra))}>
                       {i === 0 ? (
-                        <div className="flex items-start gap-1 whitespace-nowrap">
-                          <span className="link-ref cursor-pointer">{c.cell(r)}</span>
+                        <div className="flex min-w-0 items-start gap-1">
+                          <span className="link-ref min-w-0 truncate cursor-pointer">{c.cell(r)}</span>
                           {p.rowActions && (
                             <DropdownMenu>
                               <DropdownMenuTrigger aria-label="Row actions" className="rounded-md p-0.5 hover:bg-muted"><ChevronDown className="h-3.5 w-3.5" /></DropdownMenuTrigger>
@@ -173,8 +174,9 @@ export function DataTable<T extends { id: string }>(p: Props<T>) {
                                 {p.rowActions.map((a, ai) => {
                                   const lbl = typeof a.label === "function" ? a.label(r) : a.label;
                                   const isDisabled = a.disabled ? a.disabled(r) : false;
+                                  const tip = typeof a.tooltip === "function" ? a.tooltip(r) : a.tooltip;
                                   return (
-                                    <div key={`${lbl}-${ai}`}>
+                                    <div key={`${lbl}-${ai}`} title={isDisabled && tip ? tip : undefined}>
                                       {a.separatorBefore && <DropdownMenuSeparator />}
                                       <DropdownMenuItem
                                         disabled={isDisabled}

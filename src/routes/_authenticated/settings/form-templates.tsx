@@ -152,6 +152,66 @@ function FormTemplatesPage() {
     }
   };
 
+  const [previewTitle, setPreviewTitle] = useState("");
+  const [previewBuf, setPreviewBuf] = useState<ArrayBuffer | null>(null);
+  const [replaceRow, setReplaceRow] = useState<FormTemplateRow | null>(null);
+
+  const downloadTemplateFile = async (row: FormTemplateRow) => {
+    const { data, error } = await supabase.storage.from("backups").download(row.file_path);
+    if (error || !data) return void toast.error(error?.message ?? "Could not download template");
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = row.file_name || `${row.name}.docx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const previewTemplateFile = async (row: FormTemplateRow) => {
+    const { data, error } = await supabase.storage.from("backups").download(row.file_path);
+    if (error || !data) return void toast.error(error?.message ?? "Could not load template");
+    setPreviewTitle(row.name);
+    setPreviewBuf(await data.arrayBuffer());
+  };
+
+  const renameTemplate = async (row: FormTemplateRow) => {
+    const next = window.prompt("New template name:", row.name);
+    if (!next || !next.trim() || next.trim() === row.name) return;
+    const { error } = await (supabase.from("form_templates" as any) as any)
+      .update({ name: next.trim(), updated_at: new Date().toISOString() })
+      .eq("id", row.id);
+    if (error) return void toast.error(error.message);
+    toast.success("Template renamed");
+    await qc.invalidateQueries({ queryKey: ["form-templates", companyId] });
+  };
+
+  const handleReplaceFile = async (f: File | null) => {
+    if (!f || !replaceRow || !companyId) return;
+    if (!f.name.toLowerCase().endsWith(".docx")) return void toast.error("Only .docx files are supported");
+    try {
+      const res = await parseDocxTemplate(f);
+      const path = `${companyId}/templates/${Date.now()}-${f.name}`;
+      await supabase.storage.from("backups").upload(path, f, { upsert: true });
+      const { error } = await (supabase.from("form_templates" as any) as any)
+        .update({
+          file_path: path,
+          file_name: f.name,
+          file_size: f.size,
+          recognized_fields: res.recognized,
+          unknown_fields: res.unknown,
+          has_lines_region: res.hasLinesRegion,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", replaceRow.id);
+      if (error) throw error;
+      toast.success("Template file replaced");
+      setReplaceRow(null);
+      await qc.invalidateQueries({ queryKey: ["form-templates", companyId] });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Failed to replace template file");
+    }
+  };
+
   const setAsDefault = async (row: FormTemplateRow) => {
     if (!companyId) return;
     await (supabase.from("form_templates" as any) as any)
@@ -219,8 +279,12 @@ function FormTemplatesPage() {
           fetchPage={fetchPage}
           defaultSort={{ key: "name", dir: "asc" }}
           rowActions={[
+            { label: "Preview", onSelect: (rows) => rows[0] && void previewTemplateFile(rows[0]) },
+            { label: "Download", onSelect: (rows) => rows[0] && void downloadTemplateFile(rows[0]) },
+            { label: "Replace file", onSelect: (rows) => rows[0] && setReplaceRow(rows[0]) },
             { label: "Set as default", onSelect: (rows) => rows[0] && void setAsDefault(rows[0]) },
-            { label: "Delete", onSelect: (rows) => rows[0] && void deleteTemplate(rows[0]) },
+            { label: "Rename", onSelect: (rows) => rows[0] && void renameTemplate(rows[0]) },
+            { label: "Delete", separatorBefore: true, onSelect: (rows) => rows[0] && void deleteTemplate(rows[0]) },
           ]}
         />
       )}
@@ -316,6 +380,38 @@ function FormTemplatesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Replace File Dialog */}
+      <Dialog open={!!replaceRow} onOpenChange={(o) => !o && setReplaceRow(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Replace template file — {replaceRow?.name}</DialogTitle>
+          </DialogHeader>
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-[10px] border border-dashed p-6 text-center hover:bg-muted/30">
+            <Upload className="mb-2 h-6 w-6 text-muted-foreground" />
+            <span className="text-sm font-medium">Select replacement .docx file</span>
+            <input type="file" accept=".docx" className="hidden" onChange={(e) => void handleReplaceFile(e.target.files?.[0] ?? null)} />
+          </label>
+        </DialogContent>
+      </Dialog>
+
+      {/* Template Preview Dialog */}
+      <Dialog open={!!previewBuf} onOpenChange={(o) => !o && setPreviewBuf(null)}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>Preview — {previewTitle}</DialogTitle>
+          </DialogHeader>
+          {previewBuf && <DocxRawPreview buffer={previewBuf} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+function DocxRawPreview({ buffer }: { buffer: ArrayBuffer }) {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  if (el && el.childElementCount === 0) {
+    void import("docx-preview").then(({ renderAsync }) => renderAsync(buffer, el));
+  }
+  return <div ref={setEl} className="max-h-[70vh] overflow-auto rounded border bg-white p-2" />;
 }
