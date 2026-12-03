@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
 import { todayISO } from "@/lib/format";
 import { adjustInventoryLevel } from "@/lib/inventory";
-import { computeTax, type TaxKind } from "@/lib/ph-tax";
+import { computeInvoiceTotals, type PriceMode, type TaxKind } from "@/lib/ph-tax";
 import {
   checkRefNoUnique,
   fetchTxnLookups,
@@ -24,6 +24,7 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import { CustomerSelect, type CustomerOption } from "@/components/EntitySelects";
 import { CreatePdfDialog } from "@/components/CreatePdfDialog";
 import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
+import { VatWhtTotalsCard } from "@/components/VatWhtTotalsCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -101,6 +102,13 @@ export function SalesReceiptForm({
   const [customerPo, setCustomerPo] = useState("");
   const [comment, setComment] = useState("");
   const [voided, setVoided] = useState(false);
+  const [priceEntryMode, setPriceEntryMode] = useState<PriceMode>(
+    () => ((company as any)?.invoice_price_mode as PriceMode | undefined) ?? "inclusive",
+  );
+  const [wht1Enabled, setWht1Enabled] = useState(false);
+  const [wht1Rate, setWht1Rate] = useState<number>(() => Number((company as any)?.default_wht1_rate ?? 1));
+  const [wht2Enabled, setWht2Enabled] = useState(false);
+  const [wht2Rate, setWht2Rate] = useState<number>(() => Number((company as any)?.default_wht2_rate ?? 5));
 
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -133,6 +141,15 @@ export function SalesReceiptForm({
       setCustomerId(t["party_id"] ?? "");
       setCustomerName(t["party_name"] ?? "");
       setLocationId(t["location_id"] ?? "");
+      setPriceEntryMode((t["price_entry_mode"] as PriceMode | undefined) ?? "exclusive");
+      if (Number(t["wht1_rate"] ?? 0) > 0) {
+        setWht1Enabled(true);
+        setWht1Rate(Number(t["wht1_rate"]));
+      }
+      if (Number(t["wht2_rate"] ?? 0) > 0) {
+        setWht2Enabled(true);
+        setWht2Rate(Number(t["wht2_rate"]));
+      }
       setCustomerNotes(t["customer_notes"] ?? "");
       setDropShip(Boolean(t["drop_ship"]));
       setBillingAddress(t["billing_address"] ?? t["bill_to"] ?? "");
@@ -179,23 +196,42 @@ export function SalesReceiptForm({
     })();
   }, [receiptId, companyId]);
 
-  const taxResult = useMemo(() => {
+  const allowBothWht = Boolean((company as any)?.allow_both_wht);
+
+  const totals = useMemo(() => {
     const validLines = lines.filter((l) => l.item_id && l.qty > 0);
-    return computeTax(
+    return computeInvoiceTotals(
       validLines.map((l) => {
         const tc = TAX_CODE_OPTIONS.find((o) => o.code === l.tax_code) ?? TAX_CODE_OPTIONS[0]!;
         return { qty: l.qty, rate: l.rate, kind: tc.kind as TaxKind, taxRate: tc.rate };
       }),
       {
-        priceMode: "exclusive",
+        priceEntryMode,
         vatRegistered: company?.vat_registered ?? true,
+        vatRatePercent: Number((company as any)?.default_vat_rate ?? 12),
         percentageTaxRate: Number(company?.percentage_tax_rate ?? 3),
         discountType: "none",
         discountRate: 0,
-        ewtRate: 0,
+        wht1Enabled,
+        wht1Rate,
+        wht2Enabled,
+        wht2Rate,
+        depositOrPaid: 0,
       },
     );
-  }, [lines, company?.vat_registered, company?.percentage_tax_rate]);
+  }, [
+    lines,
+    priceEntryMode,
+    company?.vat_registered,
+    (company as any)?.default_vat_rate,
+    company?.percentage_tax_rate,
+    wht1Enabled,
+    wht1Rate,
+    wht2Enabled,
+    wht2Rate,
+  ]);
+
+  const taxResult = totals.taxResult;
 
   const validateRef = async (val: string) => {
     const trimmed = val.trim();
@@ -264,13 +300,19 @@ export function SalesReceiptForm({
         party_name: customerName,
         location_id: locId,
         status: "paid",
-        vatable_sales: taxResult.vatableSales,
-        vat_exempt_sales: taxResult.vatExemptSales,
-        zero_rated_sales: taxResult.zeroRatedSales,
-        vat_amount: taxResult.vatAmount,
-        total: taxResult.totalAmountDue,
+        vatable_sales: totals.vatableSales,
+        vat_exempt_sales: totals.vatExemptSales,
+        zero_rated_sales: totals.zeroRatedSales,
+        vat_amount: totals.lessVat,
+        total: totals.totalSalesVatInclusive,
         amount_due: 0,
         balance: 0,
+        ewt_amount: totals.totalWht,
+        wht1_rate: wht1Enabled ? wht1Rate : 0,
+        wht1_amount: totals.wht1Amount,
+        wht2_rate: wht2Enabled ? wht2Rate : 0,
+        wht2_amount: totals.wht2Amount,
+        price_entry_mode: priceEntryMode,
         drop_ship: dropShip,
         bill_to: billingAddress,
         ship_to: shippingAddress,
@@ -303,6 +345,11 @@ export function SalesReceiptForm({
         delete copy["order_stage"];
         delete copy["assigned_to"];
         delete copy["priority"];
+        delete copy["wht1_rate"];
+        delete copy["wht1_amount"];
+        delete copy["wht2_rate"];
+        delete copy["wht2_amount"];
+        delete copy["price_entry_mode"];
         return copy;
       };
 
@@ -436,6 +483,41 @@ export function SalesReceiptForm({
         shippingTaxPct={shippingTaxPct}
         onShippingTaxPctChange={setShippingTaxPct}
         balance={0}
+        totalsCard={
+          <VatWhtTotalsCard
+            totals={totals}
+            priceEntryMode={priceEntryMode}
+            onPriceEntryModeChange={(mode) => {
+              setPriceEntryMode(mode);
+              setDirty(true);
+            }}
+            wht1Enabled={wht1Enabled}
+            wht1Rate={wht1Rate}
+            onWht1Toggle={(on) => {
+              setWht1Enabled(on);
+              if (on && !allowBothWht) setWht2Enabled(false);
+              setDirty(true);
+            }}
+            onWht1RateChange={(rate) => {
+              setWht1Rate(rate);
+              setDirty(true);
+            }}
+            wht2Enabled={wht2Enabled}
+            wht2Rate={wht2Rate}
+            onWht2Toggle={(on) => {
+              setWht2Enabled(on);
+              if (on && !allowBothWht) setWht1Enabled(false);
+              setDirty(true);
+            }}
+            onWht2RateChange={(rate) => {
+              setWht2Rate(rate);
+              setDirty(true);
+            }}
+            allowBothWht={allowBothWht}
+            depositAmount={0}
+            readOnly={voided}
+          />
+        }
         topFields={
           <div className="grid gap-4 md:grid-cols-4">
             <FloatingField label="Date" required>
