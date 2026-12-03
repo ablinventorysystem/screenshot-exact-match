@@ -1,0 +1,517 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Download, Loader2, Printer, ZoomIn, ZoomOut } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useCompany } from "@/lib/company";
+import { mergeDocxTemplate, type DocxMergeData } from "@/lib/docx-templates";
+import { writeAuditLog } from "@/lib/txn-lookups";
+import { downloadBirPdf } from "@/components/BirInvoicePdf";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+export interface FormTemplateRecord {
+  id: string;
+  name: string;
+  doc_type: "invoice" | "sales_receipt" | "purchase_order";
+  file_path: string;
+  file_name: string;
+  is_default: boolean;
+}
+
+const DOC_TYPE_LABELS: Record<string, string> = {
+  invoice: "Invoice",
+  sales_receipt: "Sales receipt",
+  purchase_order: "Purchase order",
+};
+
+// In-memory cache of downloaded .docx template buffers
+const TEMPLATE_BUFFER_CACHE = new Map<string, ArrayBuffer>();
+
+async function loadTemplateBuffer(filePath: string): Promise<ArrayBuffer> {
+  const cached = TEMPLATE_BUFFER_CACHE.get(filePath);
+  if (cached) return cached;
+  const { data, error } = await supabase.storage.from("backups").download(filePath);
+  if (error || !data) throw new Error(error?.message ?? "Failed to download template");
+  const buf = await data.arrayBuffer();
+  TEMPLATE_BUFFER_CACHE.set(filePath, buf);
+  return buf;
+}
+
+export function pickTemplateForTransaction(
+  templates: FormTemplateRecord[],
+  docType: "invoice" | "sales_receipt" | "purchase_order",
+  terms?: string | null,
+): FormTemplateRecord | null {
+  const normTerms = (terms ?? "").trim().toLowerCase();
+  const isCashTerms = normTerms === "cod" || normTerms === "due on receipt";
+
+  if (docType === "invoice") {
+    if (isCashTerms) {
+      const cashTpl = templates.find((t) => /cash\s*invoice/i.test(t.name));
+      if (cashTpl) return cashTpl;
+    }
+    const inv = templates.filter((t) => t.doc_type === "invoice");
+    return inv.find((t) => t.is_default) ?? inv[0] ?? null;
+  }
+
+  if (docType === "sales_receipt") {
+    const sr = templates.filter((t) => t.doc_type === "sales_receipt");
+    if (sr.length > 0) return sr.find((t) => t.is_default) ?? sr[0]!;
+    const cashTpl = templates.find((t) => /cash\s*invoice/i.test(t.name));
+    if (cashTpl) return cashTpl;
+    const inv = templates.filter((t) => t.doc_type === "invoice");
+    return inv.find((t) => t.is_default) ?? inv[0] ?? null;
+  }
+
+  const po = templates.filter((t) => t.doc_type === "purchase_order");
+  return po.find((t) => t.is_default) ?? po[0] ?? null;
+}
+
+async function fetchMergeDataForTxn(
+  txnId: string,
+  docType: "invoice" | "sales_receipt" | "purchase_order",
+  company: { name: string; tin: string | null; branch_code: string; vat_registered: boolean; percentage_tax_rate: number },
+): Promise<{ data: DocxMergeData; rawTxn: Record<string, any>; rawLines: any[]; terms: string | null }> {
+  const { data: txn, error } = await supabase.from("transactions").select("*").eq("id", txnId).single();
+  if (error || !txn) throw new Error(error?.message ?? "Transaction not found");
+  const t = txn as Record<string, any>;
+
+  const { data: txnLines } = await supabase
+    .from("transaction_lines")
+    .select("*, item:items(sku, name, uom)")
+    .eq("transaction_id", txnId)
+    .order("line_no");
+
+  let partyTin: string | null = null;
+  let partyAddress = t["billing_address"] ?? t["bill_to"] ?? "";
+  if (t["party_id"]) {
+    const table = docType === "purchase_order" ? "vendors" : "customers";
+    const { data: party } = await supabase
+      .from(table)
+      .select("tin, registered_address, terms")
+      .eq("id", t["party_id"])
+      .maybeSingle();
+    if (party) {
+      partyTin = party.tin ?? null;
+      if (!partyAddress) partyAddress = party.registered_address ?? "";
+    }
+  }
+
+  let termsLabel: string | null = t["terms"] ?? null;
+  if (!termsLabel && t["terms_id"]) {
+    const { data: trm } = await (supabase.from("terms" as any) as any).select("name").eq("id", t["terms_id"]).maybeSingle();
+    if (trm?.name) termsLabel = trm.name;
+  }
+
+  let salesRepLabel: string | null = t["sales_rep"] ?? null;
+  if (!salesRepLabel && t["sales_rep_id"]) {
+    const { data: rep } = await (supabase.from("sales_reps" as any) as any).select("name").eq("id", t["sales_rep_id"]).maybeSingle();
+    if (rep?.name) salesRepLabel = rep.name;
+  }
+
+  const lines = (txnLines ?? []).map((l: any, idx: number) => {
+    const it = l.item as { sku?: string; name?: string; uom?: string } | null;
+    return {
+      lineNo: l.line_no ?? idx + 1,
+      name: it?.name ?? l.description ?? "",
+      sku: it?.sku ?? "",
+      description: l.description ?? it?.name ?? "",
+      partNo: l.part_no ?? "",
+      qty: Number(l.qty ?? 0),
+      uom: l.uom ?? it?.uom ?? "pcs",
+      rate: Number(l.rate ?? 0),
+      amount: Number(l.amount ?? 0),
+      taxCode: l.tax_code ?? "",
+    };
+  });
+
+  const vatAmt = Number(t["vat_amount"] ?? 0);
+  const total = Number(t["total"] ?? 0);
+  const subtotal =
+    Number(t["vatable_sales"] ?? 0) +
+    Number(t["vat_exempt_sales"] ?? 0) +
+    Number(t["zero_rated_sales"] ?? 0) ||
+    Math.max(0, total - vatAmt);
+
+  const title =
+    docType === "purchase_order"
+      ? "Purchase Order"
+      : docType === "sales_receipt"
+        ? "Sales Receipt"
+        : "Sales Invoice";
+
+  return {
+    terms: termsLabel,
+    rawTxn: t,
+    rawLines: txnLines ?? [],
+    data: {
+      title,
+      companyName: company.name,
+      companyAddress: "",
+      companyTin: company.tin ?? "",
+      refNo: t["ref_no"] ?? "",
+      txnDate: t["txn_date"] ?? "",
+      dueDate: t["due_date"] ?? null,
+      partyName: t["party_name"] ?? "",
+      billTo: partyAddress,
+      shipTo: t["shipping_address"] ?? t["ship_to"] ?? partyAddress,
+      partyTin,
+      terms: termsLabel,
+      salesRep: salesRepLabel,
+      customerPo: t["customer_po"] ?? t["po_reference"] ?? null,
+      subtotal,
+      taxAmount: vatAmt,
+      ewtAmount: Number(t["ewt_amount"] ?? 0),
+      total,
+      balance: Number(t["balance"] ?? t["amount_due"] ?? total),
+      comment: t["comment"] ?? t["notes"] ?? null,
+      vendorMessage: t["vendor_notes"] ?? t["customer_message"] ?? t["notes"] ?? null,
+      footer: `${company.name}${company.tin ? ` · TIN ${company.tin}` : ""}`,
+      lines,
+    },
+  };
+}
+
+export function CreatePdfDialog({
+  open,
+  onOpenChange,
+  docType,
+  txnIds,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  docType: "invoice" | "sales_receipt" | "purchase_order";
+  txnIds: string[];
+}) {
+  const { company, companyId } = useCompany();
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+  const [zoom, setZoom] = useState<number>(1);
+  const [rendering, setRendering] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [mergedBuffers, setMergedBuffers] = useState<{ refNo: string; buf: ArrayBuffer }[]>([]);
+
+  const previewRef = useRef<HTMLDivElement>(null);
+  const printHostRef = useRef<HTMLDivElement>(null);
+
+  const templatesQ = useQuery({
+    queryKey: ["form-templates-all", companyId],
+    enabled: open && !!companyId,
+    staleTime: 60 * 1000,
+    queryFn: async () => {
+      try {
+        const { data, error } = await (supabase.from("form_templates" as any) as any)
+          .select("id, name, doc_type, file_path, file_name, is_default")
+          .eq("company_id", companyId)
+          .order("name");
+        if (error) return [] as FormTemplateRecord[];
+        return (data ?? []) as FormTemplateRecord[];
+      } catch {
+        return [] as FormTemplateRecord[];
+      }
+    },
+  });
+
+  const firstTxnTermsQ = useQuery({
+    queryKey: ["pdf-first-txn-terms", txnIds[0]],
+    enabled: open && txnIds.length > 0,
+    queryFn: async () => {
+      const { data } = await (supabase.from("transactions") as any)
+        .select("terms, terms_id")
+        .eq("id", txnIds[0]!)
+        .maybeSingle();
+      if (!data) return null;
+      if (data.terms) return data.terms as string;
+      if (data.terms_id) {
+        const { data: trm } = await (supabase.from("terms" as any) as any).select("name").eq("id", data.terms_id).maybeSingle();
+        return (trm?.name as string | undefined) ?? null;
+      }
+      return null;
+    },
+  });
+
+  const templates = templatesQ.data ?? [];
+  const autoPicked = useMemo(
+    () => pickTemplateForTransaction(templates, docType, firstTxnTermsQ.data),
+    [templates, docType, firstTxnTermsQ.data],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setSelectedTemplateId("");
+      setMergedBuffers([]);
+      setRenderError(null);
+      return;
+    }
+    if (autoPicked && !selectedTemplateId) {
+      setSelectedTemplateId(autoPicked.id);
+    }
+  }, [open, autoPicked, selectedTemplateId]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === selectedTemplateId) ?? autoPicked,
+    [templates, selectedTemplateId, autoPicked],
+  );
+
+  // Merge and render with docx-preview whenever activeTemplate or txnIds change
+  useEffect(() => {
+    if (!open || !company || !companyId || !activeTemplate || txnIds.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      setRendering(true);
+      setRenderError(null);
+      try {
+        const rawTemplateBuf = await loadTemplateBuffer(activeTemplate.file_path);
+        const results: { refNo: string; buf: ArrayBuffer }[] = [];
+
+        for (const id of txnIds) {
+          const { data } = await fetchMergeDataForTxn(id, docType, company);
+          const merged = await mergeDocxTemplate(rawTemplateBuf, data);
+          results.push({ refNo: data.refNo, buf: merged });
+          await writeAuditLog(companyId, "pdf_generated", docType, id, {
+            template_name: activeTemplate.name,
+            message: `PDF generated using template ${activeTemplate.name}`,
+          });
+        }
+        if (cancelled) return;
+        setMergedBuffers(results);
+
+        const [{ renderAsync }] = await Promise.all([import("docx-preview")]);
+        for (const container of [previewRef.current, printHostRef.current]) {
+          if (!container) continue;
+          container.innerHTML = "";
+          for (let i = 0; i < results.length; i++) {
+            const pageDiv = document.createElement("div");
+            pageDiv.className = i < results.length - 1 ? "docx-page-set break-after-page" : "docx-page-set";
+            container.appendChild(pageDiv);
+            await renderAsync(results[i]!.buf, pageDiv, undefined, {
+              inWrapper: true,
+              ignoreWidth: false,
+              ignoreHeight: false,
+            });
+          }
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setRenderError(err?.message ?? "Failed to render template");
+        }
+      } finally {
+        if (!cancelled) setRendering(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTemplate, txnIds, company, companyId, docType]);
+
+  const handleBuiltInFallback = async () => {
+    if (!company || !companyId || txnIds.length === 0) return;
+    try {
+      for (const id of txnIds) {
+        const { data, rawTxn } = await fetchMergeDataForTxn(id, docType, company);
+        await downloadBirPdf(company, {
+          documentTitle: docType === "purchase_order" ? "SALES ORDER" : "SALES INVOICE",
+          refNo: data.refNo,
+          birSeriesNo: rawTxn["bir_series_no"] ?? null,
+          txnDate: data.txnDate,
+          terms: data.terms ?? null,
+          poReference: data.customerPo ?? null,
+          buyerName: data.partyName,
+          buyerTin: data.partyTin ?? null,
+          buyerAddress: data.billTo,
+          lines: data.lines.map((l) => ({
+            qty: l.qty,
+            uom: l.uom,
+            description: l.description,
+            rate: l.rate,
+            amount: l.amount,
+          })),
+          vatableSales: Number(rawTxn["vatable_sales"] ?? data.subtotal),
+          vatExemptSales: Number(rawTxn["vat_exempt_sales"] ?? 0),
+          zeroRatedSales: Number(rawTxn["zero_rated_sales"] ?? 0),
+          vatAmount: data.taxAmount,
+          discountAmount: Number(rawTxn["discount_amount"] ?? 0),
+          ewtAtc: rawTxn["ewt_atc"] ?? null,
+          ewtRate: Number(rawTxn["ewt_rate"] ?? 0),
+          ewtAmount: data.ewtAmount,
+          total: data.total,
+          amountDue: data.balance,
+          notes: data.comment ?? null,
+        });
+        await writeAuditLog(companyId, "pdf_generated", docType, id, {
+          template_name: "Built-in layout",
+          message: "PDF generated using built-in layout",
+        });
+      }
+      toast.success("Built-in PDF downloaded");
+    } catch (err: any) {
+      toast.error(err?.message ?? "Failed to generate PDF");
+    }
+  };
+
+  const handleDownloadDocx = () => {
+    if (mergedBuffers.length === 0) return;
+    for (const item of mergedBuffers) {
+      const blob = new Blob([item.buf], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${item.refNo || docType}.docx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="flex max-h-[92vh] max-w-5xl flex-col gap-3 rounded-[10px] print:hidden">
+          <DialogHeader>
+            <DialogTitle>
+              Generate PDF {txnIds.length > 1 ? `(${txnIds.length} documents)` : ""}
+            </DialogTitle>
+          </DialogHeader>
+
+          {!templatesQ.isLoading && !activeTemplate ? (
+            <div className="space-y-4 rounded-[10px] border bg-muted/30 p-6 text-sm">
+              <p className="font-medium text-foreground">
+                No form template uploaded for {DOC_TYPE_LABELS[docType] ?? docType}. Using built-in layout.{" "}
+                <Link
+                  to="/settings/form-templates"
+                  onClick={() => onOpenChange(false)}
+                  className="text-primary underline"
+                >
+                  Upload one in Settings &gt; Form templates
+                </Link>
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-[6px]">
+                  Close
+                </Button>
+                <Button onClick={() => void handleBuiltInFallback()} className="rounded-[6px]">
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Download built-in PDF
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="w-64">
+                    <SearchableSelect
+                      value={activeTemplate?.id ?? ""}
+                      options={templates.map((t) => ({ id: t.id, name: t.name }))}
+                      clearable={false}
+                      placeholder="Select template..."
+                      onChange={(id) => id && setSelectedTemplateId(id)}
+                    />
+                  </div>
+                  {activeTemplate && (
+                    <span className="text-xs text-muted-foreground">
+                      Template: <strong className="text-foreground">{activeTemplate.name}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8 rounded-[6px]"
+                    onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))}
+                    title="Zoom out"
+                  >
+                    <ZoomOut className="h-4 w-4" />
+                  </Button>
+                  <span className="w-11 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8 rounded-[6px]"
+                    onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.15) * 100) / 100))}
+                    title="Zoom in"
+                  >
+                    <ZoomIn className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-[6px]"
+                    disabled={rendering || mergedBuffers.length === 0}
+                    onClick={handleDownloadDocx}
+                  >
+                    <Download className="mr-1.5 h-4 w-4" />
+                    Download .docx
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="rounded-[6px]"
+                    disabled={rendering || mergedBuffers.length === 0}
+                    onClick={handlePrint}
+                  >
+                    <Printer className="mr-1.5 h-4 w-4" />
+                    Print / Save as PDF
+                  </Button>
+                </div>
+              </div>
+
+              {renderError && (
+                <div className="rounded-[6px] border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                  {renderError}
+                </div>
+              )}
+
+              <div className="relative min-h-[420px] flex-1 overflow-auto rounded-[6px] border bg-muted/40 p-4">
+                {rendering && (
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70">
+                    <Loader2 className="mr-2 h-5 w-5 animate-spin text-primary" />
+                    <span className="text-sm">Merging template...</span>
+                  </div>
+                )}
+                <div
+                  ref={previewRef}
+                  style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
+                  className="mx-auto"
+                />
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Print-only portal with @page Letter, margin 0, hidden outside print */}
+      {open &&
+        activeTemplate &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="docx-print-portal hidden print:block">
+            <style>{`
+              @media print {
+                @page { size: letter; margin: 0; }
+                body > *:not(.docx-print-portal) { display: none !important; }
+                .docx-print-portal { display: block !important; background: #fff !important; }
+                .docx-print-portal .docx-wrapper { background: transparent !important; padding: 0 !important; }
+                .docx-print-portal .docx-wrapper > section.docx { box-shadow: none !important; margin: 0 !important; }
+                .docx-print-portal .break-after-page { page-break-after: always; break-after: page; }
+              }
+            `}</style>
+            <div ref={printHostRef} />
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
