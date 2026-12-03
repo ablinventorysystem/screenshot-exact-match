@@ -8,6 +8,7 @@ import { todayISO } from "@/lib/format";
 import { computeTax, type TaxKind } from "@/lib/ph-tax";
 import {
   fetchTxnLookups,
+  mapTxnSaveError,
   nextDocRef,
   TAX_CODE_OPTIONS,
   writeAuditLog,
@@ -238,7 +239,7 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
       if (closeAfter) onClose();
       else onSaved?.(savedId!);
     } catch (e: any) {
-      toast.error(e?.message ?? "Failed to save purchase order");
+      toast.error(mapTxnSaveError(e, "Purchase order", refNo));
     } finally {
       setSaving(false);
     }

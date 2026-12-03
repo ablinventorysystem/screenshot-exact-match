@@ -23,7 +23,7 @@ function NewCustomerReturnPage() {
         if (fromInvoice) {
           void navigate({ to: "/invoices", search: { id: fromInvoice, isNew: false, fromSo: undefined } });
         } else if (fromSalesReceipt) {
-          void navigate({ to: "/sales-receipts" });
+          void navigate({ to: "/sales-receipts", search: { id: fromSalesReceipt, isNew: false } });
         } else {
           void navigate({ to: "/returns" });
         }

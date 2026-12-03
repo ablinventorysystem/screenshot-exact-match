@@ -126,6 +126,48 @@ export async function nextDocRef(companyId: string, txnType: string, defaultPref
   return { refNo: `${defaultPrefix}${fallbackNum}`, seriesNo: fallbackNum };
 }
 
+export function extractNumericSeries(refNo: string): number | null {
+  const digits = refNo.replace(/\D/g, "");
+  if (!digits) return null;
+  const n = parseInt(digits, 10);
+  return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : null;
+}
+
+export async function checkRefNoUnique(
+  companyId: string,
+  txnType: string,
+  refNo: string,
+  excludeId?: string,
+): Promise<boolean> {
+  const trimmed = refNo.trim();
+  if (!trimmed) return true;
+  let q = supabase
+    .from("transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("company_id", companyId)
+    .eq("type", txnType as any)
+    .eq("ref_no", trimmed);
+  if (excludeId) q = q.neq("id", excludeId);
+  const { count } = await q;
+  return (count ?? 0) === 0;
+}
+
+export function mapTxnSaveError(err: unknown, docLabel: string, refNo?: string): string {
+  const e = err as { code?: string; message?: string; details?: string } | null;
+  const msg = `${e?.message ?? ""} ${e?.details ?? ""}`;
+  if (
+    e?.code === "23505" ||
+    msg.includes("transactions_bir_series_uniq") ||
+    msg.includes("transactions_company_type_ref_uniq") ||
+    /duplicate key/i.test(msg)
+  ) {
+    return refNo
+      ? `${docLabel} reference # ${refNo} is already used. Enter a different number.`
+      : `${docLabel} reference # is already used. Enter a different number.`;
+  }
+  return e?.message || `Failed to save ${docLabel.toLowerCase()}`;
+}
+
 export async function writeAuditLog(
   companyId: string,
   action: string,

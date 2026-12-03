@@ -39,11 +39,15 @@ export function SalesDocList({
   title,
   subtitle,
   printable,
+  onAddOverride,
+  onOpenOverride,
 }: {
   type: TxnType;
   title: string;
   subtitle: string;
   printable?: boolean;
+  onAddOverride?: () => void;
+  onOpenOverride?: (id: string) => void;
 }) {
   const { companyId, canWrite } = useCompany();
   const navigate = useNavigate();
@@ -76,7 +80,7 @@ export function SalesDocList({
       header: "Ref #",
       sortable: true,
       cell: (r) => (
-        <button type="button" className="link-ref text-left" onClick={() => setSelectedId(r.id)}>
+        <button type="button" className="link-ref text-left" onClick={() => (onOpenOverride ? onOpenOverride(r.id) : setSelectedId(r.id))}>
           {r.ref_no}
         </button>
       ),
@@ -175,7 +179,7 @@ export function SalesDocList({
               },
             },
           ]}
-          {...(canWrite ? { onAdd: () => setCreateOpen(true) } : {})}
+          {...(canWrite ? { onAdd: () => (onAddOverride ? onAddOverride() : setCreateOpen(true)) } : {})}
         />
       )}
       {selectedId && (

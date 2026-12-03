@@ -7,8 +7,10 @@ import { useCompany } from "@/lib/company";
 import { todayISO } from "@/lib/format";
 import { computeTax, type TaxKind } from "@/lib/ph-tax";
 import {
+  checkRefNoUnique,
+  extractNumericSeries,
   fetchTxnLookups,
-  nextDocRef,
+  mapTxnSaveError,
   TAX_CODE_OPTIONS,
   writeAuditLog,
 } from "@/lib/txn-lookups";
@@ -26,6 +28,7 @@ import { downloadBirPdf } from "@/components/BirInvoicePdf";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 interface InvoiceFormProps {
@@ -65,7 +68,13 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const [txnDate, setTxnDate] = useState(todayISO());
-  const [refNo, setRefNo] = useState("Assigned upon save");
+  const [refNo, setRefNo] = useState("");
+  const [origRefNo, setOrigRefNo] = useState("");
+  const [atpWarning, setAtpWarning] = useState<string | null>(null);
+  const [wht1Enabled, setWht1Enabled] = useState(false);
+  const [wht1Rate, setWht1Rate] = useState<number>(1);
+  const [wht2Enabled, setWht2Enabled] = useState(false);
+  const [wht2Rate, setWht2Rate] = useState<number>(5);
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerTin, setCustomerTin] = useState("");
@@ -140,8 +149,17 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
       const t = txn as Record<string, any>;
       if (invoiceId) {
         setTxnDate(t["txn_date"] ?? todayISO());
-        setRefNo(t["ref_no"] ?? "Assigned upon save");
+        setRefNo(t["ref_no"] ?? "");
+        setOrigRefNo(t["ref_no"] ?? "");
         setVoided(Boolean(t["voided"]));
+        if (Number(t["wht1_rate"] ?? 0) > 0) {
+          setWht1Enabled(true);
+          setWht1Rate(Number(t["wht1_rate"]));
+        }
+        if (Number(t["wht2_rate"] ?? 0) > 0) {
+          setWht2Enabled(true);
+          setWht2Rate(Number(t["wht2_rate"]));
+        }
         if (t["parent_txn_id"]) {
           setParentSoId(t["parent_txn_id"]);
           const { data: pso } = await supabase
@@ -345,18 +363,63 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
     );
   }, [lines, company?.vat_registered, company?.percentage_tax_rate]);
 
+  const netOfVat = taxResult.vatableSales + taxResult.vatExemptSales + taxResult.zeroRatedSales;
+  const wht1Amount = wht1Enabled ? Math.round(((netOfVat * wht1Rate) / 100 + Number.EPSILON) * 100) / 100 : 0;
+  const wht2Amount = wht2Enabled ? Math.round(((netOfVat * wht2Rate) / 100 + Number.EPSILON) * 100) / 100 : 0;
+  const effectiveEwt = wht1Enabled || wht2Enabled ? Math.round((wht1Amount + wht2Amount + Number.EPSILON) * 100) / 100 : ewtAmount;
+
   const computedDeposit =
     depositPct > 0
       ? Math.round(((taxResult.totalAmountDue * depositPct) / 100 + Number.EPSILON) * 100) / 100
       : depositAmount;
   const balance = Math.max(
     0,
-    Math.round((taxResult.totalAmountDue - computedDeposit - ewtAmount + Number.EPSILON) * 100) / 100,
+    Math.round((taxResult.totalAmountDue - computedDeposit - effectiveEwt + Number.EPSILON) * 100) / 100,
   );
+
+  const validateRefField = async (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed) {
+      setErrors((p) => ({ ...p, refNo: "Invoice reference # is required" }));
+      setAtpWarning(null);
+      return false;
+    }
+    if (trimmed.length > 30) {
+      setErrors((p) => ({ ...p, refNo: "Maximum 30 characters" }));
+      return false;
+    }
+    if (company?.invoice_series_start != null && company?.invoice_series_end != null) {
+      const numPart = extractNumericSeries(trimmed);
+      if (numPart !== null && (numPart < company.invoice_series_start || numPart > company.invoice_series_end)) {
+        setAtpWarning(`Outside ATP series (${company.invoice_series_start}–${company.invoice_series_end})`);
+      } else {
+        setAtpWarning(null);
+      }
+    }
+    if (companyId) {
+      const unique = await checkRefNoUnique(companyId, "invoice", trimmed, invoiceId);
+      if (!unique) {
+        setErrors((p) => ({
+          ...p,
+          refNo: `Invoice reference # ${trimmed} is already used. Enter a different number.`,
+        }));
+        return false;
+      }
+    }
+    setErrors((p) => {
+      const next = { ...p };
+      delete next["refNo"];
+      return next;
+    });
+    return true;
+  };
 
   const handleSave = async (closeAfter: boolean) => {
     if (!companyId) return;
+    const trimmedRef = refNo.trim();
     const nextErrors: Record<string, string> = {};
+    if (!trimmedRef) nextErrors["refNo"] = "Invoice reference # is required";
+    else if (trimmedRef.length > 30) nextErrors["refNo"] = "Maximum 30 characters";
     if (!customerId) nextErrors["customer"] = "Customer is required";
     const validLines = lines.filter((l) => l.item_id && l.qty > 0);
     if (validLines.length === 0) nextErrors["lines"] = "At least one line with item and qty > 0 is required";
@@ -366,15 +429,18 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
       return;
     }
 
+    const isUnique = await checkRefNoUnique(companyId, "invoice", trimmedRef, invoiceId);
+    if (!isUnique) {
+      const msg = `Invoice reference # ${trimmedRef} is already used. Enter a different number.`;
+      setErrors((p) => ({ ...p, refNo: msg }));
+      toast.error(msg);
+      return;
+    }
+
     setSaving(true);
     try {
-      let finalRef = refNo;
-      let birSeries: number | null = null;
-      if (!invoiceId || refNo === "Assigned upon save") {
-        const seq = await nextDocRef(companyId, "invoice", "INV-");
-        finalRef = seq.refNo;
-        birSeries = seq.seriesNo;
-      }
+      const finalRef = trimmedRef;
+      const birSeries = extractNumericSeries(finalRef);
 
       const termName = lookups?.terms.find((t) => t.id === termsId)?.name ?? null;
       const repName = lookups?.salesReps.find((r) => r.id === salesRepId)?.name ?? null;
@@ -422,25 +488,35 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         customer_message: customerMessage || null,
         comment: comment || null,
         signature: signature || null,
-        ewt_amount: ewtAmount,
+        ewt_amount: effectiveEwt,
         ewt_atc: ewtAtc || null,
+        wht1_rate: wht1Enabled ? wht1Rate : 0,
+        wht1_amount: wht1Amount,
+        wht2_rate: wht2Enabled ? wht2Rate : 0,
+        wht2_amount: wht2Amount,
         shipping_tax_code: shippingTaxCode,
         shipping_tax_pct: shippingTaxPct,
       };
 
       let savedId = invoiceId;
       if (invoiceId) {
-        const { error } = await supabase.from("transactions").update(payload as any).eq("id", invoiceId);
-        if (error) throw error;
+        let upd = await supabase.from("transactions").update(payload as any).eq("id", invoiceId);
+        if (upd.error && /wht[12]_/i.test(upd.error.message)) {
+          const fb = { ...payload };
+          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"];
+          upd = await supabase.from("transactions").update(fb as any).eq("id", invoiceId);
+        }
+        if (upd.error) throw upd.error;
         await supabase.from("transaction_lines").delete().eq("transaction_id", invoiceId);
       } else {
-        const { data: inserted, error } = await supabase
-          .from("transactions")
-          .insert(payload as any)
-          .select("id")
-          .single();
-        if (error) throw error;
-        savedId = inserted.id;
+        let ins = await supabase.from("transactions").insert(payload as any).select("id").single();
+        if (ins.error && /wht[12]_/i.test(ins.error.message)) {
+          const fb = { ...payload };
+          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"];
+          ins = await supabase.from("transactions").insert(fb as any).select("id").single();
+        }
+        if (ins.error) throw ins.error;
+        savedId = ins.data.id;
       }
 
       const lineRows = validLines.map((l, idx) => ({
@@ -516,15 +592,21 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
       await writeAuditLog(companyId, invoiceId ? "update" : "create", "invoice", savedId!, {
         ref_no: finalRef,
         parent_so_id: parentSoId,
+        ...(invoiceId && origRefNo && origRefNo !== finalRef
+          ? { diff: { ref_no: { before: origRefNo, after: finalRef } } }
+          : {}),
       });
       await qc.invalidateQueries({ queryKey: ["invoices"] });
       toast.success(`Invoice ${finalRef} saved`);
       setRefNo(finalRef);
+      setOrigRefNo(finalRef);
       setDirty(false);
       if (closeAfter) onClose();
       else onSaved?.(savedId!);
     } catch (e: any) {
-      toast.error(e?.message ?? "Failed to save invoice");
+      const msg = mapTxnSaveError(e, "Invoice", trimmedRef);
+      if (msg.includes("already used")) setErrors((p) => ({ ...p, refNo: msg }));
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -571,7 +653,7 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         title={
           voided
             ? `Invoice ${refNo} (Voided)`
-            : refNo !== "Assigned upon save"
+            : refNo.trim()
               ? `Invoice | ${refNo}`
               : parentSoRef
                 ? `Invoice | from ${parentSoRef}`
@@ -654,7 +736,7 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         onShippingTaxCodeChange={setShippingTaxCode}
         shippingTaxPct={shippingTaxPct}
         onShippingTaxPctChange={setShippingTaxPct}
-        ewtAmount={ewtAmount}
+        ewtAmount={effectiveEwt}
         depositAmount={computedDeposit}
         balance={balance}
         topFields={
@@ -670,8 +752,23 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
                 }}
               />
             </FloatingField>
-            <FloatingField label="Invoice reference #">
-              <Input value={refNo} readOnly className="bg-muted/40" />
+            <FloatingField label="Invoice reference #" required error={errors["refNo"]}>
+              <Input
+                value={refNo}
+                maxLength={30}
+                disabled={voided}
+                placeholder="Enter the number printed on the form"
+                className={errors["refNo"] ? "border-destructive focus-visible:ring-destructive" : undefined}
+                onChange={(e) => {
+                  setRefNo(e.target.value);
+                  setDirty(true);
+                  if (errors["refNo"]) setErrors((p) => ({ ...p, refNo: "" }));
+                }}
+                onBlur={(e) => void validateRefField(e.target.value)}
+              />
+              {atpWarning && !errors["refNo"] && (
+                <span className="text-[11px] text-amber-700">{atpWarning}</span>
+              )}
             </FloatingField>
             <FloatingField label="Customer" required error={errors["customer"]}>
               <CustomerSelect
@@ -848,14 +945,66 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
                 type="number"
                 min="0"
                 step="any"
-                value={ewtAmount || ""}
-                disabled={voided}
+                value={effectiveEwt || ""}
+                disabled={voided || wht1Enabled || wht2Enabled}
                 onChange={(e) => {
                   setEwtAmount(parseFloat(e.target.value) || 0);
                   setDirty(true);
                 }}
               />
             </FloatingField>
+            <div className="md:col-span-3 flex flex-wrap items-center gap-6 rounded-[6px] border bg-muted/20 px-3 py-2 text-xs">
+              <div className="flex items-center gap-2">
+                <Switch
+                  checked={wht1Enabled}
+                  disabled={voided}
+                  onCheckedChange={(v) => {
+                    setWht1Enabled(v);
+                    setDirty(true);
+                  }}
+                />
+                <span>Withholding Tax 1</span>
+                <Input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  className="h-7 w-16 text-right text-xs"
+                  value={wht1Rate}
+                  disabled={voided || !wht1Enabled}
+                  onChange={(e) => {
+                    setWht1Rate(parseFloat(e.target.value) || 0);
+                    setDirty(true);
+                  }}
+                />
+                <span>% = ₱{wht1Amount.toFixed(2)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Switch
+                  checked={wht2Enabled}
+                  disabled={voided}
+                  onCheckedChange={(v) => {
+                    setWht2Enabled(v);
+                    setDirty(true);
+                  }}
+                />
+                <span>Withholding Tax 2</span>
+                <Input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  className="h-7 w-16 text-right text-xs"
+                  value={wht2Rate}
+                  disabled={voided || !wht2Enabled}
+                  onChange={(e) => {
+                    setWht2Rate(parseFloat(e.target.value) || 0);
+                    setDirty(true);
+                  }}
+                />
+                <span>% = ₱{wht2Amount.toFixed(2)}</span>
+              </div>
+            </div>
             <div className="md:col-span-3">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[12px] font-medium text-primary">Customer message</span>
