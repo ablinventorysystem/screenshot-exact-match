@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useQuery } from "@tanstack/react-query";
+import { CustomerSelect, ItemSelect, type CustomerOption, type ItemOption } from "@/components/EntitySelects";
 
 interface EstRow {
   id: string;
@@ -90,7 +90,7 @@ function EstimatesPage() {
     await supabase.from("transactions").update({ status: "accepted" }).eq("id", est.id);
     toast.success("Converted Estimate to Sales Order");
     qc.invalidateQueries({ queryKey: ["estimates", companyId] });
-    void navigate({ to: "/sales-orders", search: { id: soId, isNew: false } });
+    void navigate({ to: "/sales-orders", search: { id: soId, isNew: false, template: undefined } });
   };
 
   const columns: Column<EstRow>[] = [
@@ -156,37 +156,19 @@ function CreateEstimateDrawer({
 }) {
   const { companyId } = useCompany();
   const [customerId, setCustomerId] = useState("");
+  const [customerName, setCustomerName] = useState("");
   const [itemId, setItemId] = useState("");
+  const [selectedItem, setSelectedItem] = useState<ItemOption | undefined>();
   const [qty, setQty] = useState("1");
   const [busy, setBusy] = useState(false);
 
-  const custQ = useQuery({
-    queryKey: ["est_custs", companyId],
-    enabled: open && !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase.from("customers").select("id, name").eq("company_id", companyId).eq("archived", false).order("name").limit(200);
-      return data ?? [];
-    },
-  });
-
-  const itemQ = useQuery({
-    queryKey: ["est_items", companyId],
-    enabled: open && !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase.from("items").select("id, sku, name, price").eq("company_id", companyId).eq("archived", false).order("sku").limit(200);
-      return data ?? [];
-    },
-  });
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cust = (custQ.data ?? []).find((c) => c.id === customerId);
-    const it = (itemQ.data ?? []).find((i) => i.id === itemId);
-    if (!cust || !it) return void toast.error("Customer and item are required");
+    if (!customerId || !selectedItem) return void toast.error("Customer and item are required");
     setBusy(true);
     try {
       const qVal = Number(qty) || 1;
-      const amt = qVal * Number(it.price);
+      const amt = qVal * Number(selectedItem.price);
       const { error } = await supabase.rpc("save_transaction", {
         p: {
           company_id: companyId,
@@ -194,17 +176,19 @@ function CreateEstimateDrawer({
           status: "pending",
           txn_date: todayISO(),
           party_type: "customer",
-          party_id: cust.id,
-          party_name: cust.name,
+          party_id: customerId,
+          party_name: customerName,
           total: amt,
           amount_due: amt,
-          lines: [{ item_id: it.id, description: it.name, qty: qVal, rate: it.price, amount: amt }],
+          lines: [{ item_id: selectedItem.id, description: selectedItem.name, qty: qVal, rate: selectedItem.price, amount: amt }],
         },
       });
       if (error) throw error;
       toast.success("Estimate created");
       setCustomerId("");
+      setCustomerName("");
       setItemId("");
+      setSelectedItem(undefined);
       onOpenChange(false);
       onCreated();
     } catch (err) {
@@ -221,17 +205,30 @@ function CreateEstimateDrawer({
         <form onSubmit={handleSave} className="mt-4 space-y-3">
           <div>
             <Label htmlFor="est-c">Customer *</Label>
-            <select id="est-c" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm">
-              <option value="">Select customer…</option>
-              {(custQ.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <div className="mt-1">
+              <CustomerSelect
+                id="est-c"
+                value={customerId}
+                selectedLabel={customerName || undefined}
+                onChange={(id, c?: CustomerOption) => {
+                  setCustomerId(id);
+                  setCustomerName(c?.name ?? "");
+                }}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="est-i">Item *</Label>
-            <select id="est-i" value={itemId} onChange={(e) => setItemId(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm">
-              <option value="">Select item…</option>
-              {(itemQ.data ?? []).map((i) => <option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}
-            </select>
+            <div className="mt-1">
+              <ItemSelect
+                id="est-i"
+                value={itemId}
+                onChange={(id, it) => {
+                  setItemId(id);
+                  setSelectedItem(it);
+                }}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="est-q">Qty</Label>

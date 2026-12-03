@@ -15,6 +15,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { ItemSelect, VendorSelect, type VendorOption } from "@/components/EntitySelects";
+import { SearchableSelect } from "@/components/SearchableSelect";
 
 interface BillRow {
   id: string;
@@ -159,15 +161,6 @@ function BillForm({
   const [f2307No, setF2307No] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const vendorsQ = useQuery({
-    queryKey: ["bill_vendors", companyId],
-    enabled: !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase.from("vendors").select("id, name, tin, default_atc, tax_type").eq("company_id", companyId).eq("archived", false).order("name");
-      return data ?? [];
-    },
-  });
-
   const atcQ = useQuery({
     queryKey: ["bill_atc", companyId],
     enabled: !!companyId,
@@ -182,15 +175,6 @@ function BillForm({
     enabled: !!companyId,
     queryFn: async () => {
       const { data } = await supabase.from("transactions").select("id, ref_no, party_id, party_name, status, total").eq("company_id", companyId).eq("type", "purchase_order").eq("voided", false).order("txn_date", { ascending: false }).limit(100);
-      return data ?? [];
-    },
-  });
-
-  const itemsQ = useQuery({
-    queryKey: ["bill_items", companyId],
-    enabled: !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase.from("items").select("id, sku, name, cost").eq("company_id", companyId).eq("archived", false).order("name").limit(400);
       return data ?? [];
     },
   });
@@ -253,9 +237,14 @@ function BillForm({
   }, [detailQ.data]);
 
   useEffect(() => {
-    const v = (vendorsQ.data ?? []).find((x) => x.id === vendorId);
-    if (v) setVendorTin(v.tin ?? "");
-  }, [vendorId, vendorsQ.data]);
+    if (!vendorId) {
+      setVendorTin("");
+      return;
+    }
+    supabase.from("vendors").select("tin").eq("id", vendorId).maybeSingle().then(({ data }) => {
+      if (data) setVendorTin(data.tin ?? "");
+    });
+  }, [vendorId]);
 
   // Pre-fill from PO if initialPoId
   useEffect(() => {
@@ -396,51 +385,54 @@ function BillForm({
         <div className="grid grid-cols-1 gap-4 rounded-lg border bg-card p-5 md:grid-cols-3">
           <div>
             <Label htmlFor="b-vendor">Vendor *</Label>
-            <select
-              id="b-vendor"
-              value={vendorId}
-              onChange={(e) => {
-                const v = (vendorsQ.data ?? []).find((x) => x.id === e.target.value);
-                setVendorId(e.target.value);
-                setVendorName(v?.name ?? "");
-                if (v?.default_atc) {
-                  setEwtAtc(v.default_atc);
-                  const found = (atcQ.data ?? []).find((a) => a.code === v.default_atc);
-                  if (found) setEwtRate(Number(found.rate));
-                }
-              }}
-              className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm"
-            >
-              <option value="">Select vendor…</option>
-              {(vendorsQ.data ?? []).map((v) => (
-                <option key={v.id} value={v.id}>{v.name}</option>
-              ))}
-            </select>
+            <div className="mt-1">
+              <VendorSelect
+                id="b-vendor"
+                value={vendorId}
+                selectedLabel={vendorName || undefined}
+                onChange={(id, v?: VendorOption) => {
+                  setVendorId(id);
+                  setVendorName(v?.name ?? "");
+                  setVendorTin(v?.tin ?? "");
+                  if (v?.default_atc) {
+                    setEwtAtc(v.default_atc);
+                    const found = (atcQ.data ?? []).find((a) => a.code === v.default_atc);
+                    if (found) setEwtRate(Number(found.rate));
+                  }
+                }}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="b-po">Match to Purchase Order</Label>
-            <select
-              id="b-po"
-              value={poId}
-              onChange={(e) => {
-                const p = (posQ.data ?? []).find((x) => x.id === e.target.value);
-                setPoId(e.target.value);
-                setPoRef(p?.ref_no ?? "");
-              }}
-              className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm"
-            >
-              <option value="">None (Direct Bill)</option>
-              {(posQ.data ?? []).map((p) => (
-                <option key={p.id} value={p.id}>{p.ref_no} — {p.party_name}</option>
-              ))}
-            </select>
+            <div className="mt-1">
+              <SearchableSelect
+                id="b-po"
+                value={poId}
+                options={(posQ.data ?? []).map((p) => ({ id: p.id, name: `${p.ref_no} — ${p.party_name}` }))}
+                placeholder="None (Direct Bill)"
+                onChange={(id) => {
+                  const p = (posQ.data ?? []).find((x) => x.id === id);
+                  setPoId(id);
+                  setPoRef(p?.ref_no ?? "");
+                }}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="b-status">Status</Label>
-            <select id="b-status" value={status} onChange={(e) => setStatus(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm">
-              <option value="open">Open</option>
-              <option value="paid">Paid</option>
-            </select>
+            <div className="mt-1">
+              <SearchableSelect
+                id="b-status"
+                value={status}
+                clearable={false}
+                options={[
+                  { id: "open", name: "Open" },
+                  { id: "paid", name: "Paid" },
+                ]}
+                onChange={(v) => setStatus(v || "open")}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="b-date">Bill Date</Label>
@@ -457,23 +449,18 @@ function BillForm({
         </div>
 
         <div className="rounded-lg border bg-card p-5">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="section-label">Bill Lines</h2>
-            <select
-              aria-label="Add item to bill"
-              value=""
-              onChange={(e) => {
-                const it = (itemsQ.data ?? []).find((x) => x.id === e.target.value);
-                if (!it) return;
-                setLines((prev) => [...prev, { item_id: it.id, description: `${it.sku} — ${it.name}`, qty: 1, rate: Number(it.cost ?? 0), taxKind: "vat", taxRate: 12 }]);
-              }}
-              className="h-9 rounded-md border bg-surface px-3 text-sm"
-            >
-              <option value="">+ Add item…</option>
-              {(itemsQ.data ?? []).map((it) => (
-                <option key={it.id} value={it.id}>{it.sku} — {it.name}</option>
-              ))}
-            </select>
+            <div className="w-72">
+              <ItemSelect
+                value=""
+                placeholder="+ Add item..."
+                onChange={(_id, it) => {
+                  if (!it) return;
+                  setLines((prev) => [...prev, { item_id: it.id, description: `${it.sku} — ${it.name}`, qty: 1, rate: Number(it.cost ?? 0), taxKind: "vat", taxRate: 12 }]);
+                }}
+              />
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">

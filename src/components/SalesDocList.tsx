@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { CustomerSelect, type CustomerOption } from "@/components/EntitySelects";
 
 type TxnType = Database["public"]["Enums"]["txn_type"];
 
@@ -213,24 +214,15 @@ function QuickCreateDocDrawer({
 }) {
   const { companyId } = useCompany();
   const [customerId, setCustomerId] = useState("");
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerOption | undefined>();
   const [amount, setAmount] = useState("0");
   const [ewtAmount, setEwtAmount] = useState("0");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const custQ = useQuery({
-    queryKey: ["doc_custs", companyId],
-    enabled: open && !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase.from("customers").select("id, name, default_atc").eq("company_id", companyId).eq("archived", false).order("name").limit(200);
-      return data ?? [];
-    },
-  });
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cust = (custQ.data ?? []).find((c) => c.id === customerId);
-    if (!cust) return void toast.error("Select a customer");
+    if (!customerId || !selectedCustomer) return void toast.error("Select a customer");
     setBusy(true);
     try {
       const tot = Number(amount) || 0;
@@ -242,9 +234,9 @@ function QuickCreateDocDrawer({
           status: type === "payment" ? "closed" : "open",
           txn_date: todayISO(),
           party_type: "customer",
-          party_id: cust.id,
-          party_name: cust.name,
-          ewt_atc: cust.default_atc ?? null,
+          party_id: selectedCustomer.id,
+          party_name: selectedCustomer.name,
+          ewt_atc: selectedCustomer.default_atc ?? null,
           ewt_amount: ewt,
           vatable_sales: tot,
           total: tot,
@@ -256,6 +248,7 @@ function QuickCreateDocDrawer({
       if (error) throw error;
       toast.success(`${title} created`);
       setCustomerId("");
+      setSelectedCustomer(undefined);
       setAmount("0");
       setEwtAmount("0");
       setNotes("");
@@ -277,12 +270,17 @@ function QuickCreateDocDrawer({
         <form onSubmit={handleSave} className="mt-4 space-y-3">
           <div>
             <Label htmlFor="qd-cust">Customer *</Label>
-            <select id="qd-cust" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="mt-1 h-9 w-full rounded-md border bg-surface px-3 text-sm">
-              <option value="">Select customer…</option>
-              {(custQ.data ?? []).map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <div className="mt-1">
+              <CustomerSelect
+                id="qd-cust"
+                value={customerId}
+                selectedLabel={selectedCustomer?.name}
+                onChange={(id, c) => {
+                  setCustomerId(id);
+                  setSelectedCustomer(c);
+                }}
+              />
+            </div>
           </div>
           <div>
             <Label htmlFor="qd-amt">Amount (₱)</Label>

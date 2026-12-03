@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Ban, Download, FileSpreadsheet, FileText, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
@@ -198,7 +198,16 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
         const { data: c } = await supabase.from("customers").select("*").eq("id", txn.party_id).maybeSingle();
         customer = c;
       }
-      return { txn, lines: lines ?? [], customer };
+      let parentTxn: { id: string; ref_no: string; type: string; txn_date: string; status: string } | null = null;
+      if (txn.parent_txn_id) {
+        const { data: p } = await supabase
+          .from("transactions")
+          .select("id, ref_no, type, txn_date, status")
+          .eq("id", txn.parent_txn_id)
+          .maybeSingle();
+        parentTxn = p;
+      }
+      return { txn, lines: lines ?? [], customer, parentTxn };
     },
   });
 
@@ -225,7 +234,7 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
   if (invQ.isLoading) return <div className="p-6 text-muted-foreground">Loading invoice…</div>;
   if (!invQ.data || !company) return <div className="p-6 text-destructive">Invoice not found.</div>;
 
-  const { txn, lines, customer } = invQ.data;
+  const { txn, lines, customer, parentTxn } = invQ.data;
   const effectiveTitle = (txn.document_title as "SALES INVOICE" | "SERVICE INVOICE" | null) ?? docTitle;
   const seriesStr = txn.bir_series_no ? String(txn.bir_series_no).padStart(7, "0") : txn.ref_no;
   const totalInclusive = Number(txn.vatable_sales) + Number(txn.vat_exempt_sales) + Number(txn.zero_rated_sales) + Number(txn.vat_amount);
@@ -422,6 +431,34 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
           <div className="border-t pt-1">Authorized Representative</div>
           <div className="border-t pt-1">Received by (Signature over Printed Name / Date)</div>
         </div>
+      </div>
+
+      <div className="mx-auto mt-4 max-w-4xl print:hidden">
+        <Tabs defaultValue="related">
+          <TabsList>
+            <TabsTrigger value="related">Related transactions</TabsTrigger>
+          </TabsList>
+          <TabsContent value="related" className="mt-2 rounded-lg border bg-card p-4 text-sm">
+            {parentTxn ? (
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-muted-foreground">Created from {labelize(parentTxn.type)}: </span>
+                  <Link
+                    to="/sales-orders"
+                    search={{ id: parentTxn.id, isNew: false, template: undefined }}
+                    className="link-ref font-medium"
+                  >
+                    {parentTxn.ref_no}
+                  </Link>
+                  <span className="ml-2 text-xs text-muted-foreground">({fmtDate(parentTxn.txn_date)})</span>
+                </div>
+                <Badge variant="outline">{labelize(parentTxn.status)}</Badge>
+              </div>
+            ) : (
+              <p className="text-muted-foreground">No linked source sales order.</p>
+            )}
+          </TabsContent>
+        </Tabs>
       </div>
 
       <Dialog open={voidOpen} onOpenChange={setVoidOpen}>

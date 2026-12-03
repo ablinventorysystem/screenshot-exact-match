@@ -16,8 +16,9 @@ import {
   makeInitialLines,
   TransactionForm,
   type TxnFormLine,
-  type TxnItemOption,
 } from "@/components/TransactionForm";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { VendorSelect, type VendorOption } from "@/components/EntitySelects";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -59,40 +60,6 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
     queryKey: ["txn-lookups", companyId],
     enabled: !!companyId,
     queryFn: () => fetchTxnLookups(companyId!),
-  });
-
-  const { data: vendors = [] } = useQuery({
-    queryKey: ["vendors-list", companyId],
-    enabled: !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("vendors")
-        .select("id, name, address, tin, tax_type, default_terms, default_atc")
-        .eq("company_id", companyId!)
-        .order("name");
-      return (data ?? []) as any[];
-    },
-  });
-
-  const { data: items = [] } = useQuery({
-    queryKey: ["items-list", companyId],
-    enabled: !!companyId,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("items")
-        .select("*")
-        .eq("company_id", companyId!)
-        .order("name");
-      return ((data ?? []) as any[]).map((it) => ({
-        id: it.id,
-        sku: it.sku,
-        name: it.name,
-        description: it.description ?? null,
-        unit_price: Number(it.sale_price ?? it.unit_price ?? 0),
-        cost_price: Number(it.cost_price ?? 0),
-        uom: it.uom ?? "pcs",
-      })) as TxnItemOption[];
-    },
   });
 
   useEffect(() => {
@@ -295,7 +262,7 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
         setLines(next);
         setDirty(true);
       }}
-      items={items}
+      locationId={locationId || undefined}
       classes={lookups?.classes ?? []}
       taxResult={taxResult}
       shippingTaxCode={shippingTaxCode}
@@ -319,47 +286,35 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
             <Input value={refNo} readOnly className="bg-muted/40" />
           </FloatingField>
           <FloatingField label="Vendor" required error={errors["vendor"]}>
-            <select
-              className="h-9 w-full rounded-[6px] border bg-background px-2.5 text-sm"
+            <VendorSelect
               value={vendorId}
-              onChange={(e) => {
-                const id = e.target.value;
+              selectedLabel={vendorName || undefined}
+              onChange={(id, v?: VendorOption) => {
                 setVendorId(id);
                 setDirty(true);
-                const v = vendors.find((x) => x.id === id);
+                setErrors((prev) => ({ ...prev, vendor: "" }));
                 if (v) {
                   setVendorName(v.name);
-                  setVendorAddress(v.address ?? "");
+                  setVendorAddress(v.registered_address ?? "");
+                } else if (!id) {
+                  setVendorName("");
                 }
               }}
-            >
-              <option value="">Select vendor...</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
+            />
           </FloatingField>
           <FloatingField label="Location">
-            <select
-              className="h-9 w-full rounded-[6px] border bg-background px-2.5 text-sm"
+            <SearchableSelect
               value={locationId}
-              onChange={(e) => {
-                const id = e.target.value;
+              options={lookups?.locations ?? []}
+              placeholder="Select location..."
+              searchPlaceholder="Search location..."
+              onChange={(id) => {
                 setLocationId(id);
                 const loc = lookups?.locations.find((l) => l.id === id) as any;
                 if (loc?.address && !dropShip) setShippingAddress(loc.address);
                 setDirty(true);
               }}
-            >
-              <option value="">Select location...</option>
-              {(lookups?.locations ?? []).map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+            />
           </FloatingField>
           <FloatingField label="Vendor notes">
             <Input
@@ -397,20 +352,16 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
       bottomFields={
         <div className="grid gap-4 md:grid-cols-3">
           <FloatingField label="Terms">
-            <select
-              className="h-9 w-full rounded-[6px] border bg-background px-2.5 text-sm"
+            <SearchableSelect
               value={termsId}
-              onChange={(e) => {
-                setTermsId(e.target.value);
+              options={lookups?.terms ?? []}
+              clearable={false}
+              placeholder="Select terms..."
+              onChange={(val) => {
+                setTermsId(val);
                 setDirty(true);
               }}
-            >
-              {(lookups?.terms ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            />
           </FloatingField>
           <FloatingField label="Expected / due date">
             <Input
@@ -423,21 +374,15 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
             />
           </FloatingField>
           <FloatingField label="Ship method">
-            <select
-              className="h-9 w-full rounded-[6px] border bg-background px-2.5 text-sm"
+            <SearchableSelect
               value={shipMethodId}
-              onChange={(e) => {
-                setShipMethodId(e.target.value);
+              options={lookups?.shipMethods ?? []}
+              placeholder="Select ship method..."
+              onChange={(val) => {
+                setShipMethodId(val);
                 setDirty(true);
               }}
-            >
-              <option value="">Select ship method...</option>
-              {(lookups?.shipMethods ?? []).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            />
           </FloatingField>
           <FloatingField label="EWT (Creditable Income Tax)">
             <Input
