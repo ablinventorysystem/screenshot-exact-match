@@ -2,17 +2,21 @@ import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useForm } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Plus, Printer, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, Plus, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { useCompany } from "@/lib/company";
 import { fmtDate, labelize, num, peso } from "@/lib/format";
 import { isExpiringSoon } from "@/lib/inventory";
+import { writeAuditLog } from "@/lib/txn-lookups";
 import { confirmDiscard, useUnsavedWarning } from "@/hooks/useUnsavedWarning";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable, type Column, type FetchArgs } from "@/components/DataTable";
 import { BarcodeScanBar, Code128Svg, PrintLabelsDialog, QrCanvas } from "@/components/BarcodeTools";
+import { ItemHistoryModal, ItemHistoryTable, type ItemHistoryTarget } from "@/components/ItemHistoryModal";
+import { downloadItemCardPdf } from "@/components/ItemCardPdf";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,9 +68,25 @@ export const Route = createFileRoute("/_authenticated/items")({
 function ItemsPage() {
   const { id: selectedId, tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { companyId, canWrite } = useCompany();
+  const { company, companyId, canWrite } = useCompany();
   const qc = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [copySeed, setCopySeed] = useState<Partial<ItemForm> | null>(null);
+  const [historyItem, setHistoryItem] = useState<ItemHistoryTarget | null>(null);
+
+  const rentalItemsQ = useQuery({
+    queryKey: ["rental-item-ids", companyId],
+    enabled: !!companyId,
+    staleTime: 60 * 1000,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("rental_bookings")
+        .select("item_id")
+        .eq("company_id", companyId);
+      return new Set((data ?? []).map((r) => r.item_id).filter(Boolean) as string[]);
+    },
+  });
+  const rentalItemIds = rentalItemsQ.data ?? new Set<string>();
 
   const openDetail = (itemId: string, nextTab?: string) => {
     void navigate({ search: { id: itemId, tab: nextTab } });
@@ -209,17 +229,135 @@ function ItemsPage() {
             { label: "Unarchive", onSelect: setArchived(false) },
           ]}
           rowActions={[
-            { label: "Open item", onSelect: (rows) => rows[0] && openDetail(rows[0].id) },
-            { label: "Archive", onSelect: setArchived(true) },
-            { label: "Unarchive", onSelect: setArchived(false) },
+            {
+              label: "PDF",
+              onSelect: async (rows) => {
+                const r = rows[0];
+                if (!r || !company) return;
+                await downloadItemCardPdf(company, {
+                  sku: r.sku,
+                  name: r.name,
+                  description: r.description,
+                  category: r.category,
+                  type: r.type,
+                  tracking: r.tracking,
+                  uom: r.uom,
+                  barcode: r.barcode,
+                  reorderPoint: r.reorder_point,
+                  cost: Number(r.cost),
+                  price: Number(r.price),
+                  onHand: r.on_hand,
+                });
+                toast.success(`Downloaded PDF for ${r.sku}`);
+              },
+            },
+            {
+              label: "Copy this item",
+              disabled: () => !canWrite,
+              onSelect: (rows) => {
+                const r = rows[0];
+                if (!r) return;
+                setCopySeed({
+                  sku: `${r.sku}-COPY`,
+                  name: `${r.name} (Copy)`,
+                  description: r.description ?? "",
+                  category: r.category ?? "",
+                  type: r.type,
+                  tracking: r.tracking,
+                  uom: r.uom,
+                  decimals_allowed: r.decimals_allowed,
+                  barcode: "",
+                  reorder_point: r.reorder_point === null ? "" : String(r.reorder_point),
+                  cost: Number(r.cost),
+                  price: Number(r.price),
+                  tax_code_id: r.tax_code_id ?? "",
+                  preferred_vendor_id: r.preferred_vendor_id ?? "",
+                });
+                setDrawerOpen(true);
+              },
+            },
+            {
+              label: "Delete",
+              disabled: () => !canWrite,
+              onSelect: async (rows) => {
+                const r = rows[0];
+                if (!r || !canWrite || !companyId) return;
+                const { count } = await supabase
+                  .from("transaction_lines")
+                  .select("id", { count: "exact", head: true })
+                  .eq("item_id", r.id);
+                if ((count ?? 0) > 0) {
+                  return void toast.error("Cannot delete an item that has transactions. Archive it instead.");
+                }
+                if (!window.confirm(`Soft-delete item "${r.name}" (${r.sku})?`)) return;
+                const { error } = await supabase.from("items").update({ archived: true }).eq("id", r.id);
+                if (error) return void toast.error(error.message);
+                await writeAuditLog(companyId, "deleted", "item", r.id, { sku: r.sku, name: r.name });
+                toast.success(`${r.sku} deleted`);
+                qc.invalidateQueries({ queryKey: ["items", companyId] });
+              },
+            },
+            {
+              label: (r) => (r.archived ? "Unarchive" : "Archive"),
+              disabled: () => !canWrite,
+              onSelect: async (rows) => {
+                const r = rows[0];
+                if (!r) return;
+                await setArchived(!r.archived)([r]);
+                qc.invalidateQueries({ queryKey: ["items", companyId] });
+              },
+            },
+            {
+              label: "Show transaction history",
+              separatorBefore: true,
+              onSelect: (rows) => {
+                const r = rows[0];
+                if (!r) return;
+                setHistoryItem({
+                  id: r.id,
+                  name: r.name,
+                  sku: r.sku,
+                  uom: r.uom,
+                  tracking: r.tracking,
+                  decimals_allowed: r.decimals_allowed,
+                  cost: Number(r.cost),
+                });
+              },
+            },
+            {
+              label: "Rental history",
+              hidden: (r) => !rentalItemIds.has(r.id),
+              onSelect: () => void navigate({ to: "/rentals" }),
+            },
+            {
+              label: "Clear cache",
+              separatorBefore: true,
+              onSelect: async (rows) => {
+                const r = rows[0];
+                if (!r) return;
+                await Promise.all([
+                  qc.invalidateQueries({ queryKey: ["item", r.id] }),
+                  qc.invalidateQueries({ queryKey: ["item-history-ledger", r.id] }),
+                  qc.invalidateQueries({ queryKey: ["item-current-qty", r.id] }),
+                  qc.invalidateQueries({ queryKey: ["items", companyId] }),
+                ]);
+                toast.success(`Cache cleared for ${r.sku}`);
+              },
+            },
           ]}
-          {...(canWrite ? { onAdd: () => setDrawerOpen(true) } : {})}
+          {...(canWrite ? { onAdd: () => { setCopySeed(null); setDrawerOpen(true); } } : {})}
         />
       )}
+      <ItemHistoryModal item={historyItem} onClose={() => setHistoryItem(null)} />
       <ItemCreateDrawer
         open={drawerOpen}
-        onOpenChange={setDrawerOpen}
+        initialValues={copySeed}
+        onOpenChange={(o) => {
+          setDrawerOpen(o);
+          if (!o) setCopySeed(null);
+        }}
         onCreated={(newId) => {
+          setCopySeed(null);
           qc.invalidateQueries({ queryKey: ["items", companyId] });
           openDetail(newId);
         }}
@@ -230,10 +368,12 @@ function ItemsPage() {
 
 function ItemCreateDrawer({
   open,
+  initialValues,
   onOpenChange,
   onCreated,
 }: {
   open: boolean;
+  initialValues?: Partial<ItemForm> | null;
   onOpenChange: (o: boolean) => void;
   onCreated: (id: string) => void;
 }) {
@@ -256,6 +396,25 @@ function ItemCreateDrawer({
       preferred_vendor_id: "",
     },
   });
+  useEffect(() => {
+    if (!open) return;
+    reset({
+      sku: initialValues?.sku ?? "",
+      name: initialValues?.name ?? "",
+      description: initialValues?.description ?? "",
+      category: initialValues?.category ?? "",
+      type: initialValues?.type ?? "inventory",
+      tracking: initialValues?.tracking ?? "none",
+      uom: initialValues?.uom ?? "pc",
+      decimals_allowed: initialValues?.decimals_allowed ?? 0,
+      barcode: initialValues?.barcode ?? "",
+      reorder_point: initialValues?.reorder_point ?? "",
+      cost: initialValues?.cost ?? 0,
+      price: initialValues?.price ?? 0,
+      tax_code_id: initialValues?.tax_code_id ?? "",
+      preferred_vendor_id: initialValues?.preferred_vendor_id ?? "",
+    });
+  }, [open, initialValues, reset]);
   useUnsavedWarning(open && isDirty);
 
   const taxQ = useQuery({
@@ -449,10 +608,25 @@ function ItemDetailView({
   initialTab?: string | undefined;
   onBack: () => void;
 }) {
-  const { companyId, canWrite } = useCompany();
+  const { company, companyId, canWrite } = useCompany();
+  const navigate = useNavigate({ from: Route.fullPath });
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState(initialTab || "general");
   const [printOpen, setPrintOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+
+  const hasRentalQ = useQuery({
+    queryKey: ["item-has-rental", itemId],
+    enabled: !!itemId,
+    queryFn: async () => {
+      const { count } = await supabase
+        .from("rental_bookings")
+        .select("id", { count: "exact", head: true })
+        .eq("item_id", itemId);
+      return (count ?? 0) > 0;
+    },
+  });
 
   const itemQ = useQuery({
     queryKey: ["item", itemId],
@@ -649,12 +823,110 @@ function ItemDetailView({
         title={it.name}
         subtitle={`${it.sku} · ${labelize(it.type)} · Tracking: ${labelize(it.tracking)} · On hand: ${num(totalOnHand, it.decimals_allowed)} ${it.uom}`}
         actions={
-          lowStock ? (
-            <Badge variant="destructive" className="gap-1">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              Below reorder point ({it.reorder_point})
-            </Badge>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            {lowStock && (
+              <Badge variant="destructive" className="gap-1">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Below reorder point ({it.reorder_point})
+              </Badge>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="rounded-[6px]">
+                  More <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem
+                  onClick={async () => {
+                    if (!company) return;
+                    await downloadItemCardPdf(company, {
+                      sku: it.sku,
+                      name: it.name,
+                      description: it.description,
+                      category: it.category,
+                      type: it.type,
+                      tracking: it.tracking,
+                      uom: it.uom,
+                      barcode: it.barcode,
+                      reorderPoint: it.reorder_point,
+                      cost: Number(it.cost),
+                      price: Number(it.price),
+                      onHand: totalOnHand,
+                      locations: (invQ.data ?? []).map((r) => ({
+                        name: (r.location as unknown as { name?: string } | null)?.name ?? "—",
+                        qty: Number(r.qty ?? 0),
+                      })),
+                    });
+                    toast.success(`Downloaded PDF for ${it.sku}`);
+                  }}
+                >
+                  PDF
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!canWrite} onClick={() => setCopyOpen(true)}>
+                  Copy this item
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canWrite}
+                  onClick={async () => {
+                    if (!canWrite || !companyId) return;
+                    const { count } = await supabase
+                      .from("transaction_lines")
+                      .select("id", { count: "exact", head: true })
+                      .eq("item_id", it.id);
+                    if ((count ?? 0) > 0) {
+                      return void toast.error("Cannot delete an item that has transactions. Archive it instead.");
+                    }
+                    if (!window.confirm(`Soft-delete item "${it.name}" (${it.sku})?`)) return;
+                    const { error } = await supabase.from("items").update({ archived: true }).eq("id", it.id);
+                    if (error) return void toast.error(error.message);
+                    await writeAuditLog(companyId, "deleted", "item", it.id, { sku: it.sku, name: it.name });
+                    toast.success(`${it.sku} deleted`);
+                    qc.invalidateQueries({ queryKey: ["items", companyId] });
+                    onBack();
+                  }}
+                >
+                  Delete
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canWrite}
+                  onClick={async () => {
+                    if (!canWrite) return;
+                    const { error } = await supabase.from("items").update({ archived: !it.archived }).eq("id", it.id);
+                    if (error) return void toast.error(error.message);
+                    toast.success(`${it.sku} ${it.archived ? "unarchived" : "archived"}`);
+                    qc.invalidateQueries({ queryKey: ["item", it.id] });
+                    qc.invalidateQueries({ queryKey: ["items", companyId] });
+                  }}
+                >
+                  {it.archived ? "Unarchive" : "Archive"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
+                  Show transaction history
+                </DropdownMenuItem>
+                {hasRentalQ.data && (
+                  <DropdownMenuItem onClick={() => void navigate({ to: "/rentals" })}>
+                    Rental history
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={async () => {
+                    await Promise.all([
+                      qc.invalidateQueries({ queryKey: ["item", it.id] }),
+                      qc.invalidateQueries({ queryKey: ["item-history-ledger", it.id] }),
+                      qc.invalidateQueries({ queryKey: ["item-current-qty", it.id] }),
+                      qc.invalidateQueries({ queryKey: ["items", companyId] }),
+                    ]);
+                    toast.success(`Cache cleared for ${it.sku}`);
+                  }}
+                >
+                  Clear cache
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       />
 
@@ -1144,42 +1416,17 @@ function ItemDetailView({
 
         <TabsContent value="transactions">
           <div className="rounded-lg border bg-card p-5">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="py-2">Date</th>
-                  <th className="py-2">Ref #</th>
-                  <th className="py-2">Type</th>
-                  <th className="py-2">Party</th>
-                  <th className="py-2 text-right">Qty</th>
-                  <th className="py-2 text-right">Rate</th>
-                  <th className="py-2 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(txnsQ.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-6 text-center text-muted-foreground">
-                      No transactions for this item.
-                    </td>
-                  </tr>
-                )}
-                {(txnsQ.data ?? []).map((l) => {
-                  const txn = l.txn as unknown as { ref_no: string; type: string; txn_date: string; party_name: string | null } | null;
-                  return (
-                    <tr key={l.id} className="border-b">
-                      <td className="py-2">{fmtDate(txn?.txn_date)}</td>
-                      <td className="py-2 font-medium">{txn?.ref_no ?? "—"}</td>
-                      <td className="py-2">{labelize(txn?.type)}</td>
-                      <td className="py-2">{txn?.party_name ?? "—"}</td>
-                      <td className="py-2 text-right">{num(l.qty, it.decimals_allowed)}</td>
-                      <td className="py-2 text-right">₱{peso(l.rate)}</td>
-                      <td className="py-2 text-right">₱{peso(l.amount)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <ItemHistoryTable
+              item={{
+                id: it.id,
+                name: it.name,
+                sku: it.sku,
+                uom: it.uom,
+                tracking: it.tracking,
+                decimals_allowed: it.decimals_allowed,
+                cost: Number(it.cost),
+              }}
+            />
           </div>
         </TabsContent>
 
@@ -1216,6 +1463,46 @@ function ItemDetailView({
           </div>
         </TabsContent>
       </Tabs>
+      <ItemHistoryModal
+        item={
+          historyOpen
+            ? {
+                id: it.id,
+                name: it.name,
+                sku: it.sku,
+                uom: it.uom,
+                tracking: it.tracking,
+                decimals_allowed: it.decimals_allowed,
+                cost: Number(it.cost),
+              }
+            : null
+        }
+        onClose={() => setHistoryOpen(false)}
+      />
+      <ItemCreateDrawer
+        open={copyOpen}
+        initialValues={{
+          sku: `${it.sku}-COPY`,
+          name: `${it.name} (Copy)`,
+          description: it.description ?? "",
+          category: it.category ?? "",
+          type: it.type,
+          tracking: it.tracking,
+          uom: it.uom,
+          decimals_allowed: it.decimals_allowed,
+          barcode: "",
+          reorder_point: it.reorder_point === null ? "" : String(it.reorder_point),
+          cost: Number(it.cost),
+          price: Number(it.price),
+          tax_code_id: it.tax_code_id ?? "",
+          preferred_vendor_id: it.preferred_vendor_id ?? "",
+        }}
+        onOpenChange={setCopyOpen}
+        onCreated={(newId) => {
+          qc.invalidateQueries({ queryKey: ["items", companyId] });
+          void navigate({ search: { id: newId, tab: undefined } });
+        }}
+      />
     </div>
   );
 }

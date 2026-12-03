@@ -22,6 +22,7 @@ export interface Action<T> {
   onSelect: (rows: T[]) => void | Promise<void>;
   separatorBefore?: boolean | undefined;
   disabled?: ((row: T) => boolean) | undefined;
+  hidden?: ((row: T) => boolean) | undefined;
   tooltip?: string | ((row: T) => string | undefined) | undefined;
 }
 
@@ -172,6 +173,7 @@ export function DataTable<T extends { id: string }>(p: Props<T>) {
                               <DropdownMenuTrigger aria-label="Row actions" className="rounded-md p-0.5 hover:bg-muted"><ChevronDown className="h-3.5 w-3.5" /></DropdownMenuTrigger>
                               <DropdownMenuContent className="w-52">
                                 {p.rowActions.map((a, ai) => {
+                                  if (a.hidden?.(r)) return null;
                                   const lbl = typeof a.label === "function" ? a.label(r) : a.label;
                                   const isDisabled = a.disabled ? a.disabled(r) : false;
                                   const tip = typeof a.tooltip === "function" ? a.tooltip(r) : a.tooltip;
