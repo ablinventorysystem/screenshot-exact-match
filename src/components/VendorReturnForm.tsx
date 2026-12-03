@@ -46,7 +46,7 @@ export function VendorReturnForm({
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
-  const { companyId } = useCompany();
+  const { company, companyId } = useCompany();
   const qc = useQueryClient();
 
   const [txnDate, setTxnDate] = useState(todayISO());
@@ -134,7 +134,8 @@ export function VendorReturnForm({
     () => Math.round((lines.reduce((s, l) => s + l.return_qty * l.rate, 0) + Number.EPSILON) * 100) / 100,
     [lines],
   );
-  const inputVatReversal = Math.round((subtotal * 0.12 + Number.EPSILON) * 100) / 100;
+  const vatRatePct = Number(company?.default_vat_rate ?? 12);
+  const inputVatReversal = Math.round(((subtotal * vatRatePct) / 100 + Number.EPSILON) * 100) / 100;
   const totalCredit = Math.round((subtotal + inputVatReversal + Number.EPSILON) * 100) / 100;
 
   const handleSave = async () => {

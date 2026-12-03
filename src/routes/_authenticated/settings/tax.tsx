@@ -27,6 +27,7 @@ export const Route = createFileRoute("/_authenticated/settings/tax")({
 interface F {
   name: string; trade_name: string; tin: string; branch_code: string; rdo_code: string; registered_address: string; zip_code: string;
   vat_registered: boolean; default_vat_rate: number; percentage_tax_rate: number; price_mode: string;
+  invoice_price_mode: string; allow_both_wht: boolean; default_wht1_rate: number; default_wht2_rate: number;
   atp_no: string; atp_date_issued: string; atp_validity_date: string; bir_validity_notice: string;
   invoice_series_start: number | null; invoice_series_end: number | null;
   invoice_series_next: number | null; atp_warning_threshold: number;
@@ -45,6 +46,10 @@ function TaxSettings() {
       name: company.name, trade_name: s(company.trade_name), tin: s(company.tin), branch_code: s(company.branch_code) || "00000", rdo_code: s(company.rdo_code),
       registered_address: s(company.registered_address), zip_code: s(company.zip_code), vat_registered: company.vat_registered,
       default_vat_rate: Number(company.default_vat_rate), percentage_tax_rate: Number(company.percentage_tax_rate), price_mode: company.price_mode,
+      invoice_price_mode: ((company as any).invoice_price_mode as string | undefined) ?? "inclusive",
+      allow_both_wht: Boolean((company as any).allow_both_wht ?? false),
+      default_wht1_rate: Number((company as any).default_wht1_rate ?? 1),
+      default_wht2_rate: Number((company as any).default_wht2_rate ?? 5),
       atp_no: s(company.atp_no), atp_date_issued: s(company.atp_date_issued), atp_validity_date: s(company.atp_validity_date),
       bir_validity_notice: s(company.bir_validity_notice) || "THIS SALES INVOICE SHALL BE VALID FOR FIVE (5) YEARS FROM THE DATE OF ATP",
       invoice_series_start: company.invoice_series_start,
@@ -58,17 +63,30 @@ function TaxSettings() {
     if (!company) return;
     const nul = (v: string) => (v.trim() === "" ? null : v.trim());
     const int = (v: unknown) => (v === "" || v === null || Number.isNaN(Number(v)) ? null : Number(v));
-    const { error } = await supabase.from("companies").update({
+    const payload: Record<string, unknown> = {
       name: f.name.trim(), trade_name: nul(f.trade_name), tin: nul(f.tin), branch_code: f.branch_code.trim() || "00000", rdo_code: nul(f.rdo_code),
       registered_address: nul(f.registered_address), zip_code: nul(f.zip_code), vat_registered: f.vat_registered,
       default_vat_rate: Number(f.default_vat_rate), percentage_tax_rate: Number(f.percentage_tax_rate), price_mode: f.price_mode,
+      invoice_price_mode: f.invoice_price_mode || "inclusive",
+      allow_both_wht: Boolean(f.allow_both_wht),
+      default_wht1_rate: Number(f.default_wht1_rate ?? 1),
+      default_wht2_rate: Number(f.default_wht2_rate ?? 5),
       atp_no: nul(f.atp_no), atp_date_issued: nul(f.atp_date_issued), atp_validity_date: nul(f.atp_validity_date),
       bir_validity_notice: f.bir_validity_notice.trim() || "THIS SALES INVOICE SHALL BE VALID FOR FIVE (5) YEARS FROM THE DATE OF ATP",
       invoice_series_start: int(f.invoice_series_start),
       invoice_series_end: int(f.invoice_series_end), invoice_series_next: int(f.invoice_series_next),
       atp_warning_threshold: Number(f.atp_warning_threshold), printer_name: nul(f.printer_name), printer_tin: nul(f.printer_tin),
       printer_accreditation_no: nul(f.printer_accreditation_no), printer_accreditation_date: nul(f.printer_accreditation_date),
-    }).eq("id", company.id);
+    };
+    let { error } = await supabase.from("companies").update(payload as any).eq("id", company.id);
+    if (error && /invoice_price_mode|allow_both_wht|default_wht[12]_rate/i.test(error.message)) {
+      const fb = { ...payload };
+      delete fb["invoice_price_mode"];
+      delete fb["allow_both_wht"];
+      delete fb["default_wht1_rate"];
+      delete fb["default_wht2_rate"];
+      ({ error } = await supabase.from("companies").update(fb as any).eq("id", company.id));
+    }
     if (error) return void toast.error(error.message);
     toast.success("Tax & BIR settings saved");
     qc.invalidateQueries({ queryKey: companiesQueryKey(userId) });
@@ -125,6 +143,19 @@ function TaxSettings() {
               </div>
               <Field k="default_vat_rate" label="Default VAT rate (%)" type="number" rules={{ required: "Required", min: { value: 0, message: "Must be 0–100" }, max: { value: 100, message: "Must be 0–100" } }} />
               <Field k="percentage_tax_rate" label="Percentage tax rate (%)" type="number" rules={{ required: "Required", min: { value: 0, message: "Must be 0–100" }, max: { value: 100, message: "Must be 0–100" } }} />
+              <div>
+                <Label htmlFor="invoice_price_mode">Invoice &amp; Sales Receipt price entry</Label>
+                <select id="invoice_price_mode" className="mt-1 h-9 w-full rounded-md border bg-surface px-3" {...register("invoice_price_mode")}>
+                  <option value="inclusive">VAT-inclusive (default)</option>
+                  <option value="exclusive">VAT-exclusive</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-3 pt-5">
+                <Switch checked={!!watch("allow_both_wht")} onCheckedChange={(v) => setValue("allow_both_wht", v)} id="allow_both_wht" />
+                <Label htmlFor="allow_both_wht">Allow both withholding taxes at the same time</Label>
+              </div>
+              <Field k="default_wht1_rate" label="Default Withholding Tax 1 (%)" type="number" rules={{ min: { value: 0, message: "Must be 0–100" }, max: { value: 100, message: "Must be 0–100" } }} />
+              <Field k="default_wht2_rate" label="Default Withholding Tax 2 (%)" type="number" rules={{ min: { value: 0, message: "Must be 0–100" }, max: { value: 100, message: "Must be 0–100" } }} />
             </div>
           </section>
           <section className={card}>

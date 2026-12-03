@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
 import { todayISO } from "@/lib/format";
-import { computeTax, type TaxKind } from "@/lib/ph-tax";
+import { computeInvoiceTotals, type PriceMode, type TaxKind } from "@/lib/ph-tax";
 import {
   checkRefNoUnique,
   extractNumericSeries,
@@ -25,10 +25,10 @@ import { CustomerSelect, type CustomerOption } from "@/components/EntitySelects"
 import { CreatePdfDialog } from "@/components/CreatePdfDialog";
 import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { downloadBirPdf } from "@/components/BirInvoicePdf";
+import { VatWhtTotalsCard } from "@/components/VatWhtTotalsCard";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 interface InvoiceFormProps {
@@ -71,10 +71,13 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
   const [refNo, setRefNo] = useState("");
   const [origRefNo, setOrigRefNo] = useState("");
   const [atpWarning, setAtpWarning] = useState<string | null>(null);
+  const [priceEntryMode, setPriceEntryMode] = useState<PriceMode>(
+    () => ((company as any)?.invoice_price_mode as PriceMode | undefined) ?? "inclusive",
+  );
   const [wht1Enabled, setWht1Enabled] = useState(false);
-  const [wht1Rate, setWht1Rate] = useState<number>(1);
+  const [wht1Rate, setWht1Rate] = useState<number>(() => Number((company as any)?.default_wht1_rate ?? 1));
   const [wht2Enabled, setWht2Enabled] = useState(false);
-  const [wht2Rate, setWht2Rate] = useState<number>(5);
+  const [wht2Rate, setWht2Rate] = useState<number>(() => Number((company as any)?.default_wht2_rate ?? 5));
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerTin, setCustomerTin] = useState("");
@@ -152,6 +155,7 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         setRefNo(t["ref_no"] ?? "");
         setOrigRefNo(t["ref_no"] ?? "");
         setVoided(Boolean(t["voided"]));
+        setPriceEntryMode((t["price_entry_mode"] as PriceMode | undefined) ?? "exclusive");
         if (Number(t["wht1_rate"] ?? 0) > 0) {
           setWht1Enabled(true);
           setWht1Rate(Number(t["wht1_rate"]));
@@ -340,9 +344,11 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
     }
   };
 
-  const taxResult = useMemo(() => {
+  const allowBothWht = Boolean((company as any)?.allow_both_wht);
+
+  const totals = useMemo(() => {
     const validLines = lines.filter((l) => l.item_id && l.qty > 0);
-    return computeTax(
+    return computeInvoiceTotals(
       validLines.map((l) => {
         const tc = TAX_CODE_OPTIONS.find((o) => o.code === l.tax_code) ?? TAX_CODE_OPTIONS[0]!;
         return {
@@ -353,29 +359,49 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         };
       }),
       {
-        priceMode: "exclusive",
+        priceEntryMode,
         vatRegistered: company?.vat_registered ?? true,
+        vatRatePercent: Number((company as any)?.default_vat_rate ?? 12),
         percentageTaxRate: Number(company?.percentage_tax_rate ?? 3),
         discountType: "none",
         discountRate: 0,
-        ewtRate: 0,
+        wht1Enabled,
+        wht1Rate,
+        wht2Enabled,
+        wht2Rate,
+        depositOrPaid: depositPct > 0 ? 0 : depositAmount,
       },
     );
-  }, [lines, company?.vat_registered, company?.percentage_tax_rate]);
+  }, [
+    lines,
+    priceEntryMode,
+    company?.vat_registered,
+    (company as any)?.default_vat_rate,
+    company?.percentage_tax_rate,
+    wht1Enabled,
+    wht1Rate,
+    wht2Enabled,
+    wht2Rate,
+    depositPct,
+    depositAmount,
+  ]);
 
-  const netOfVat = taxResult.vatableSales + taxResult.vatExemptSales + taxResult.zeroRatedSales;
-  const wht1Amount = wht1Enabled ? Math.round(((netOfVat * wht1Rate) / 100 + Number.EPSILON) * 100) / 100 : 0;
-  const wht2Amount = wht2Enabled ? Math.round(((netOfVat * wht2Rate) / 100 + Number.EPSILON) * 100) / 100 : 0;
-  const effectiveEwt = wht1Enabled || wht2Enabled ? Math.round((wht1Amount + wht2Amount + Number.EPSILON) * 100) / 100 : ewtAmount;
+  const taxResult = totals.taxResult;
+  const wht1Amount = totals.wht1Amount;
+  const wht2Amount = totals.wht2Amount;
+  const effectiveEwt = wht1Enabled || wht2Enabled ? totals.totalWht : ewtAmount;
 
   const computedDeposit =
     depositPct > 0
-      ? Math.round(((taxResult.totalAmountDue * depositPct) / 100 + Number.EPSILON) * 100) / 100
+      ? Math.round(((totals.totalAmountDue * depositPct) / 100 + Number.EPSILON) * 100) / 100
       : depositAmount;
-  const balance = Math.max(
-    0,
-    Math.round((taxResult.totalAmountDue - computedDeposit - effectiveEwt + Number.EPSILON) * 100) / 100,
-  );
+  const balance =
+    wht1Enabled || wht2Enabled
+      ? Math.max(0, Math.round((totals.totalAmountDue - computedDeposit + Number.EPSILON) * 100) / 100)
+      : Math.max(
+          0,
+          Math.round((totals.totalAmountDue - computedDeposit - effectiveEwt + Number.EPSILON) * 100) / 100,
+        );
 
   const validateRefField = async (val: string) => {
     const trimmed = val.trim();
@@ -459,13 +485,14 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         parent_txn_id: parentSoId || null,
         status: balance <= 0 ? "paid" : "open",
         qb_sync_status: "pending",
-        vatable_sales: taxResult.vatableSales,
-        vat_exempt_sales: taxResult.vatExemptSales,
-        zero_rated_sales: taxResult.zeroRatedSales,
-        vat_amount: taxResult.vatAmount,
-        total: taxResult.totalAmountDue,
+        vatable_sales: totals.vatableSales,
+        vat_exempt_sales: totals.vatExemptSales,
+        zero_rated_sales: totals.zeroRatedSales,
+        vat_amount: totals.lessVat,
+        total: totals.totalSalesVatInclusive,
         amount_due: balance,
         balance,
+        price_entry_mode: priceEntryMode,
         bill_to: billingAddress,
         ship_to: shippingAddress,
         billing_address: billingAddress,
@@ -501,18 +528,18 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
       let savedId = invoiceId;
       if (invoiceId) {
         let upd = await supabase.from("transactions").update(payload as any).eq("id", invoiceId);
-        if (upd.error && /wht[12]_/i.test(upd.error.message)) {
+        if (upd.error && /wht[12]_|price_entry_mode/i.test(upd.error.message)) {
           const fb = { ...payload };
-          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"];
+          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"]; delete fb["price_entry_mode"];
           upd = await supabase.from("transactions").update(fb as any).eq("id", invoiceId);
         }
         if (upd.error) throw upd.error;
         await supabase.from("transaction_lines").delete().eq("transaction_id", invoiceId);
       } else {
         let ins = await supabase.from("transactions").insert(payload as any).select("id").single();
-        if (ins.error && /wht[12]_/i.test(ins.error.message)) {
+        if (ins.error && /wht[12]_|price_entry_mode/i.test(ins.error.message)) {
           const fb = { ...payload };
-          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"];
+          delete fb["wht1_rate"]; delete fb["wht1_amount"]; delete fb["wht2_rate"]; delete fb["wht2_amount"]; delete fb["price_entry_mode"];
           ins = await supabase.from("transactions").insert(fb as any).select("id").single();
         }
         if (ins.error) throw ins.error;
@@ -739,6 +766,41 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         ewtAmount={effectiveEwt}
         depositAmount={computedDeposit}
         balance={balance}
+        totalsCard={
+          <VatWhtTotalsCard
+            totals={totals}
+            priceEntryMode={priceEntryMode}
+            onPriceEntryModeChange={(mode) => {
+              setPriceEntryMode(mode);
+              setDirty(true);
+            }}
+            wht1Enabled={wht1Enabled}
+            wht1Rate={wht1Rate}
+            onWht1Toggle={(on) => {
+              setWht1Enabled(on);
+              if (on && !allowBothWht) setWht2Enabled(false);
+              setDirty(true);
+            }}
+            onWht1RateChange={(rate) => {
+              setWht1Rate(rate);
+              setDirty(true);
+            }}
+            wht2Enabled={wht2Enabled}
+            wht2Rate={wht2Rate}
+            onWht2Toggle={(on) => {
+              setWht2Enabled(on);
+              if (on && !allowBothWht) setWht1Enabled(false);
+              setDirty(true);
+            }}
+            onWht2RateChange={(rate) => {
+              setWht2Rate(rate);
+              setDirty(true);
+            }}
+            allowBothWht={allowBothWht}
+            depositAmount={computedDeposit}
+            readOnly={voided}
+          />
+        }
         topFields={
           <div className="grid gap-4 md:grid-cols-5">
             <FloatingField label="Date" required>
@@ -953,58 +1015,6 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
                 }}
               />
             </FloatingField>
-            <div className="md:col-span-3 flex flex-wrap items-center gap-6 rounded-[6px] border bg-muted/20 px-3 py-2 text-xs">
-              <div className="flex items-center gap-2">
-                <Switch
-                  checked={wht1Enabled}
-                  disabled={voided}
-                  onCheckedChange={(v) => {
-                    setWht1Enabled(v);
-                    setDirty(true);
-                  }}
-                />
-                <span>Withholding Tax 1</span>
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="any"
-                  className="h-7 w-16 text-right text-xs"
-                  value={wht1Rate}
-                  disabled={voided || !wht1Enabled}
-                  onChange={(e) => {
-                    setWht1Rate(parseFloat(e.target.value) || 0);
-                    setDirty(true);
-                  }}
-                />
-                <span>% = ₱{wht1Amount.toFixed(2)}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Switch
-                  checked={wht2Enabled}
-                  disabled={voided}
-                  onCheckedChange={(v) => {
-                    setWht2Enabled(v);
-                    setDirty(true);
-                  }}
-                />
-                <span>Withholding Tax 2</span>
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="any"
-                  className="h-7 w-16 text-right text-xs"
-                  value={wht2Rate}
-                  disabled={voided || !wht2Enabled}
-                  onChange={(e) => {
-                    setWht2Rate(parseFloat(e.target.value) || 0);
-                    setDirty(true);
-                  }}
-                />
-                <span>% = ₱{wht2Amount.toFixed(2)}</span>
-              </div>
-            </div>
             <div className="md:col-span-3">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[12px] font-medium text-primary">Customer message</span>

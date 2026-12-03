@@ -341,6 +341,7 @@ interface TransactionFormProps {
   ewtAmount?: number | undefined;
   depositAmount?: number | undefined;
   balance?: number | undefined;
+  totalsCard?: ReactNode | undefined;
   bottomFields: ReactNode;
   lineAvailability?: Record<string, { onHand: number; committed: number; available: number }> | undefined;
 }
@@ -381,6 +382,7 @@ export function TransactionForm({
   ewtAmount = 0,
   depositAmount = 0,
   balance,
+  totalsCard,
   bottomFields,
   lineAvailability,
 }: TransactionFormProps) {
@@ -802,40 +804,42 @@ export function TransactionForm({
         {/* Bottom Section + Totals */}
         <div className="grid gap-6 md:grid-cols-3">
           <div className="rounded-[10px] border bg-card p-4 md:col-span-2">{bottomFields}</div>
-          <div className="flex flex-col justify-between rounded-[10px] border bg-card p-4">
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Subtotal (net of VAT)</span>
-                <span>{peso(taxResult.totalSales)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">VAT (12%)</span>
-                <span>{peso(taxResult.vatAmount)}</span>
-              </div>
-              <div className="flex justify-between border-t pt-2 text-base font-medium">
-                <span>Total</span>
-                <span>{peso(taxResult.totalAmountDue)}</span>
-              </div>
-              {ewtAmount > 0 && (
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Less: Creditable Income Tax (EWT)</span>
-                  <span>-{peso(ewtAmount)}</span>
+          {totalsCard ?? (
+            <div className="flex flex-col justify-between rounded-[10px] border bg-card p-4">
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Subtotal (net of VAT)</span>
+                  <span>{peso(taxResult.totalSales)}</span>
                 </div>
-              )}
-              {depositAmount > 0 && (
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Less: Deposit</span>
-                  <span>-{peso(depositAmount)}</span>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">VAT (12%)</span>
+                  <span>{peso(taxResult.vatAmount)}</span>
                 </div>
-              )}
-              {typeof balance === "number" && (
-                <div className="flex justify-between border-t pt-2 text-sm font-medium text-primary">
-                  <span>Balance due</span>
-                  <span>{peso(balance)}</span>
+                <div className="flex justify-between border-t pt-2 text-base font-medium">
+                  <span>Total</span>
+                  <span>{peso(taxResult.totalAmountDue)}</span>
                 </div>
-              )}
+                {ewtAmount > 0 && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Less: Creditable Income Tax (EWT)</span>
+                    <span>-{peso(ewtAmount)}</span>
+                  </div>
+                )}
+                {depositAmount > 0 && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Less: Deposit</span>
+                    <span>-{peso(depositAmount)}</span>
+                  </div>
+                )}
+                {typeof balance === "number" && (
+                  <div className="flex justify-between border-t pt-2 text-sm font-medium text-primary">
+                    <span>Balance due</span>
+                    <span>{peso(balance)}</span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
