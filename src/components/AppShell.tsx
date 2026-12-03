@@ -113,7 +113,7 @@ function TopBar({ onMenu, onOpenSearch }: { onMenu: () => void; onOpenSearch: ()
           <DropdownMenuTrigger className="icon-circle h-8 w-8 bg-teal text-teal-foreground" aria-label="Create new"><Plus className="h-5 w-5" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Quick create</DropdownMenuLabel>
-            <DropdownMenuItem asChild><Link to="/sales-orders" search={{ id: undefined, isNew: true }}>Sales Order</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild><Link to="/sales-orders" search={{ id: undefined, isNew: true, template: undefined }}>Sales Order</Link></DropdownMenuItem>
             <DropdownMenuItem asChild><Link to="/purchase-orders" search={{ id: undefined, isNew: false }}>Purchase Order</Link></DropdownMenuItem>
             <DropdownMenuItem asChild><Link to="/items" search={{ id: undefined, tab: undefined }}>Item</Link></DropdownMenuItem>
             <DropdownMenuItem asChild><Link to="/customers" search={{ id: undefined }}>Customer</Link></DropdownMenuItem>

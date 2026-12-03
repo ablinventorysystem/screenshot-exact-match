@@ -51,6 +51,7 @@ import { Route as AuthenticatedSettingsIntegrationsRouteImport } from './routes/
 import { Route as AuthenticatedSettingsQuickbooksRouteImport } from './routes/_authenticated/settings/quickbooks'
 import { Route as AuthenticatedSettingsTaxRouteImport } from './routes/_authenticated/settings/tax'
 import { Route as AuthenticatedSettingsUsersRouteImport } from './routes/_authenticated/settings/users'
+import { Route as AuthenticatedShipmentsNewRouteImport } from './routes/_authenticated/shipments_.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -278,6 +279,12 @@ const AuthenticatedSettingsUsersRoute =
     path: '/settings/users',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedShipmentsNewRoute =
+  AuthenticatedShipmentsNewRouteImport.update({
+    id: '/shipments_/new',
+    path: '/shipments/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -320,6 +327,7 @@ export interface FileRoutesByFullPath {
   '/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
   '/settings/tax': typeof AuthenticatedSettingsTaxRoute
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
+  '/shipments/new': typeof AuthenticatedShipmentsNewRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -363,6 +371,7 @@ export interface FileRoutesByTo {
   '/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
   '/settings/tax': typeof AuthenticatedSettingsTaxRoute
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
+  '/shipments/new': typeof AuthenticatedShipmentsNewRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
 }
 export interface FileRoutesById {
@@ -408,6 +417,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
   '/_authenticated/settings/tax': typeof AuthenticatedSettingsTaxRoute
   '/_authenticated/settings/users': typeof AuthenticatedSettingsUsersRoute
+  '/_authenticated/shipments_/new': typeof AuthenticatedShipmentsNewRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
 }
 export interface FileRouteTypes {
@@ -453,6 +463,7 @@ export interface FileRouteTypes {
     | '/settings/quickbooks'
     | '/settings/tax'
     | '/settings/users'
+    | '/shipments/new'
     | '/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -496,6 +507,7 @@ export interface FileRouteTypes {
     | '/settings/quickbooks'
     | '/settings/tax'
     | '/settings/users'
+    | '/shipments/new'
     | '/settings'
   id:
     | '__root__'
@@ -540,6 +552,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/quickbooks'
     | '/_authenticated/settings/tax'
     | '/_authenticated/settings/users'
+    | '/_authenticated/shipments_/new'
     | '/_authenticated/settings/'
   fileRoutesById: FileRoutesById
 }
@@ -845,6 +858,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsUsersRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/shipments_/new': {
+      id: '/_authenticated/shipments_/new'
+      path: '/shipments/new'
+      fullPath: '/shipments/new'
+      preLoaderRoute: typeof AuthenticatedShipmentsNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -887,6 +907,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsQuickbooksRoute: typeof AuthenticatedSettingsQuickbooksRoute
   AuthenticatedSettingsTaxRoute: typeof AuthenticatedSettingsTaxRoute
   AuthenticatedSettingsUsersRoute: typeof AuthenticatedSettingsUsersRoute
+  AuthenticatedShipmentsNewRoute: typeof AuthenticatedShipmentsNewRoute
   AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
 }
 
@@ -931,6 +952,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsQuickbooksRoute: AuthenticatedSettingsQuickbooksRoute,
   AuthenticatedSettingsTaxRoute: AuthenticatedSettingsTaxRoute,
   AuthenticatedSettingsUsersRoute: AuthenticatedSettingsUsersRoute,
+  AuthenticatedShipmentsNewRoute: AuthenticatedShipmentsNewRoute,
   AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
 }
 

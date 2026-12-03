@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { toast } from "sonner";
@@ -40,6 +40,7 @@ export const Route = createFileRoute("/_authenticated/shipments")({
 
 function Shipments() {
   const { company, companyId, canWrite } = useCompany();
+  const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const detailQ = useQuery({
@@ -126,6 +127,7 @@ function Shipments() {
             { label: "Archive", onSelect: setArchived(true) },
             { label: "Unarchive", onSelect: setArchived(false) },
           ]}
+          {...(canWrite ? { onAdd: () => void navigate({ to: "/shipments/new", search: { fromSO: undefined } }) } : {})}
         />
       )}
 

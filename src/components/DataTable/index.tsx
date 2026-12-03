@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 export interface Column<T> {
@@ -17,7 +17,12 @@ export interface Column<T> {
   width?: string;
 }
 export interface FetchArgs { page: number; pageSize: number; sort: { key: string; dir: "asc" | "desc" }; search: string; filter: string }
-export interface Action<T> { label: string; onSelect: (rows: T[]) => void | Promise<void> }
+export interface Action<T> {
+  label: string | ((row: T) => string);
+  onSelect: (rows: T[]) => void | Promise<void>;
+  separatorBefore?: boolean | undefined;
+  disabled?: ((row: T) => boolean) | undefined;
+}
 
 interface Props<T extends { id: string }> {
   id: string;
@@ -90,7 +95,14 @@ export function DataTable<T extends { id: string }>(p: Props<T>) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={!selRows.length}>Batch actions<ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent>
-              {p.batchActions.map((a) => <DropdownMenuItem key={a.label} onClick={async () => { await a.onSelect(selRows); setSelected(new Set()); q.refetch(); }}>{a.label}</DropdownMenuItem>)}
+              {p.batchActions.map((a) => {
+                const lbl = typeof a.label === "string" ? a.label : "Action";
+                return (
+                  <DropdownMenuItem key={lbl} onClick={async () => { await a.onSelect(selRows); setSelected(new Set()); q.refetch(); }}>
+                    {lbl}
+                  </DropdownMenuItem>
+                );
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -152,12 +164,28 @@ export function DataTable<T extends { id: string }>(p: Props<T>) {
                   {cols.map((c, i) => (
                     <td key={c.key} className={cn("max-w-[240px] px-3 py-1.5", i === 0 && cn("sticky left-0 z-10", zebra))}>
                       {i === 0 ? (
-                        <div className="flex items-center gap-1 whitespace-nowrap">
+                        <div className="flex items-start gap-1 whitespace-nowrap">
                           <span className="link-ref cursor-pointer">{c.cell(r)}</span>
                           {p.rowActions && (
                             <DropdownMenu>
                               <DropdownMenuTrigger aria-label="Row actions" className="rounded-md p-0.5 hover:bg-muted"><ChevronDown className="h-3.5 w-3.5" /></DropdownMenuTrigger>
-                              <DropdownMenuContent>{p.rowActions.map((a) => <DropdownMenuItem key={a.label} onClick={async () => { await a.onSelect([r]); q.refetch(); }}>{a.label}</DropdownMenuItem>)}</DropdownMenuContent>
+                              <DropdownMenuContent className="w-52">
+                                {p.rowActions.map((a, ai) => {
+                                  const lbl = typeof a.label === "function" ? a.label(r) : a.label;
+                                  const isDisabled = a.disabled ? a.disabled(r) : false;
+                                  return (
+                                    <div key={`${lbl}-${ai}`}>
+                                      {a.separatorBefore && <DropdownMenuSeparator />}
+                                      <DropdownMenuItem
+                                        disabled={isDisabled}
+                                        onClick={async () => { await a.onSelect([r]); q.refetch(); }}
+                                      >
+                                        {lbl}
+                                      </DropdownMenuItem>
+                                    </div>
+                                  );
+                                })}
+                              </DropdownMenuContent>
                             </DropdownMenu>
                           )}
                         </div>
