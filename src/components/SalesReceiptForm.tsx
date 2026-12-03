@@ -196,8 +196,6 @@ export function SalesReceiptForm({
     })();
   }, [receiptId, companyId]);
 
-  const allowBothWht = Boolean((company as any)?.allow_both_wht);
-
   const totals = useMemo(() => {
     const validLines = lines.filter((l) => l.item_id && l.qty > 0);
     return computeInvoiceTotals(
@@ -495,7 +493,6 @@ export function SalesReceiptForm({
             wht1Rate={wht1Rate}
             onWht1Toggle={(on) => {
               setWht1Enabled(on);
-              if (on && !allowBothWht) setWht2Enabled(false);
               setDirty(true);
             }}
             onWht1RateChange={(rate) => {
@@ -506,14 +503,12 @@ export function SalesReceiptForm({
             wht2Rate={wht2Rate}
             onWht2Toggle={(on) => {
               setWht2Enabled(on);
-              if (on && !allowBothWht) setWht1Enabled(false);
               setDirty(true);
             }}
             onWht2RateChange={(rate) => {
               setWht2Rate(rate);
               setDirty(true);
             }}
-            allowBothWht={allowBothWht}
             depositAmount={0}
             readOnly={voided}
           />

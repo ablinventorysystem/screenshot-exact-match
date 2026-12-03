@@ -28,6 +28,7 @@ interface InvRow {
   bir_series_no: number | null;
   txn_date: string;
   due_date: string | null;
+  party_id: string | null;
   party_name: string | null;
   status: string;
   voided: boolean;
@@ -35,6 +36,7 @@ interface InvRow {
   qb_sync_status: string;
   total: number;
   amount_due: number;
+  balance: number;
 }
 
 export const Route = createFileRoute("/_authenticated/invoices")({
@@ -83,7 +85,7 @@ function InvoicesPage() {
   const fetchPage = async (a: FetchArgs) => {
     let q = supabase
       .from("transactions")
-      .select("id, ref_no, bir_series_no, txn_date, due_date, party_name, status, voided, archived, qb_sync_status, total, amount_due", { count: "exact" })
+      .select("id, ref_no, bir_series_no, txn_date, due_date, party_id, party_name, status, voided, archived, qb_sync_status, total, amount_due, balance", { count: "exact" })
       .eq("company_id", companyId)
       .eq("type", "invoice");
 
@@ -137,7 +139,7 @@ function InvoicesPage() {
       csv: (r) => (r.voided ? "void" : r.status),
     },
     { key: "total", header: "Total", sortable: true, cell: (r) => `₱${peso(r.total)}`, csv: (r) => String(r.total) },
-    { key: "due", header: "Amount due", cell: (r) => `₱${peso(r.amount_due)}`, csv: (r) => String(r.amount_due) },
+    { key: "due", header: "Balance", cell: (r) => `₱${peso(r.balance ?? r.amount_due)}`, csv: (r) => String(r.balance ?? r.amount_due) },
   ];
 
   return (
@@ -174,6 +176,18 @@ function InvoicesPage() {
           ]}
           rowActions={[
             { label: "Quick view", onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false, fromSo: undefined } }) },
+            {
+              label: "Receive payment",
+              disabled: (r) => r.voided || (r.balance ?? r.amount_due) <= 0 || !canWrite,
+              onSelect: (rows) => {
+                const r = rows[0];
+                if (!r) return;
+                void navigate({
+                  to: "/payments/new",
+                  search: { customerId: r.party_id ?? undefined, invoiceId: r.id },
+                });
+              },
+            },
             { label: "Create PDF", onSelect: (rows) => rows[0] && setPdfIds([rows[0].id]) },
             {
               label: "Email",
@@ -289,7 +303,11 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
           .maybeSingle();
         parentTxn = p;
       }
-      return { txn, lines: lines ?? [], customer, parentTxn };
+      const { data: paymentApps } = await supabase
+        .from("payment_applications" as any)
+        .select("id, amount, payment:transactions!payment_applications_payment_id_fkey(id, ref_no, txn_date, status, voided)")
+        .eq("invoice_id", invoiceId);
+      return { txn, lines: lines ?? [], customer, parentTxn, paymentApps: (paymentApps ?? []) as any[] };
     },
   });
 
@@ -566,7 +584,7 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
           <TabsList>
             <TabsTrigger value="related">Related transactions</TabsTrigger>
           </TabsList>
-          <TabsContent value="related" className="mt-2 rounded-lg border bg-card p-4 text-sm">
+          <TabsContent value="related" className="mt-2 space-y-3 rounded-lg border bg-card p-4 text-sm">
             {parentTxn ? (
               <div className="flex items-center justify-between">
                 <div>
@@ -584,6 +602,24 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
               </div>
             ) : (
               <p className="text-muted-foreground">No linked source sales order.</p>
+            )}
+
+            {(invQ.data?.paymentApps ?? []).length > 0 && (
+              <div className="border-t pt-3">
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payments</h4>
+                <div className="space-y-1.5">
+                  {(invQ.data?.paymentApps ?? []).map((pa: any) => (
+                    <div key={pa.id} className="flex items-center justify-between rounded-[6px] border px-3 py-2 text-xs">
+                      <div>
+                        <span className="font-medium">{pa.payment?.ref_no ?? "Payment"}</span>
+                        <span className="ml-2 text-muted-foreground">({fmtDate(pa.payment?.txn_date)})</span>
+                        {pa.payment?.voided && <Badge variant="destructive" className="ml-2 text-[10px]">Voided</Badge>}
+                      </div>
+                      <span className="font-medium tabular-nums">₱{peso(Number(pa.amount ?? 0))}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </TabsContent>
         </Tabs>
@@ -622,7 +658,7 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
 }
 
 function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const { companyId, canWrite } = useCompany();
+  const { company, companyId, canWrite } = useCompany();
   const qc = useQueryClient();
 
   const journalQ = useQuery({
@@ -631,7 +667,7 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     queryFn: async () => {
       const { data: txns } = await supabase
         .from("transactions")
-        .select("id, ref_no, bir_series_no, txn_date, party_id, party_name, vatable_sales, vat_exempt_sales, zero_rated_sales, vat_amount, total, voided")
+        .select("id, ref_no, bir_series_no, txn_date, party_id, party_name, vatable_sales, vat_exempt_sales, zero_rated_sales, vat_amount, wht1_amount, wht2_amount, ewt_amount, total, voided")
         .eq("company_id", companyId)
         .in("type", ["invoice", "sales_receipt"])
         .eq("voided", false)
@@ -644,10 +680,13 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         .eq("company_id", companyId);
       const cmap = new Map((custs ?? []).map((c) => [c.id, c]));
 
-      return (txns ?? []).map((t) => {
+      return (txns ?? []).map((t: any) => {
         const c = t.party_id ? cmap.get(t.party_id) : undefined;
         const gross = Number(t.vatable_sales) + Number(t.vat_exempt_sales) + Number(t.zero_rated_sales) + Number(t.vat_amount);
         const grossTaxable = Number(t.vatable_sales) + Number(t.vat_amount);
+        const wht1 = Number(t.wht1_amount ?? 0);
+        const wht2 = Number(t.wht2_amount ?? 0);
+        const ewt = Number(t.ewt_amount ?? 0) || wht1 + wht2;
         return {
           ...t,
           tin: c?.tin ?? "",
@@ -655,6 +694,9 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           address: c?.registered_address ?? "",
           gross,
           grossTaxable,
+          wht1,
+          wht2,
+          ewt,
         };
       });
     },
@@ -664,36 +706,104 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     queryKey: ["form_2307_tracker", companyId],
     enabled: open && !!companyId,
     queryFn: async () => {
-      const { data: payments } = await supabase
+      const { data: txns } = await supabase
         .from("transactions")
-        .select("id, ref_no, txn_date, party_id, party_name, ewt_atc, ewt_amount, vatable_sales, vat_exempt_sales, zero_rated_sales")
+        .select("id, ref_no, txn_date, party_id, party_name, ewt_atc, ewt_amount, wht1_rate, wht1_amount, wht2_rate, wht2_amount, vatable_sales, vat_exempt_sales, zero_rated_sales")
         .eq("company_id", companyId)
-        .eq("type", "payment")
+        .in("type", ["invoice", "sales_receipt", "payment"])
+        .eq("voided", false)
         .gt("ewt_amount", 0)
         .order("txn_date", { ascending: false })
-        .limit(100);
+        .limit(200);
 
       const { data: recs } = await supabase.from("form_2307_records").select("*").eq("company_id", companyId);
-      const rmap = new Map((recs ?? []).map((r) => [r.payment_txn_id, r]));
+      const rmap = new Map<string, any>();
+      for (const r of (recs ?? []) as any[]) {
+        rmap.set(`${r.payment_txn_id}:${r.wht_slot ?? 1}`, r);
+      }
 
-      return (payments ?? []).map((p) => {
-        const rec = rmap.get(p.id);
+      const atc1 = (company as any)?.default_wht1_atc || "WC010";
+      const atc2 = (company as any)?.default_wht2_atc || "WC158";
+      const out: {
+        rowKey: string;
+        paymentId: string;
+        whtSlot: number;
+        refNo: string;
+        txnDate: string;
+        customerId: string | null;
+        customerName: string;
+        atc: string;
+        rate: number;
+        base: number;
+        withheld: number;
+        quarter: string;
+        received: boolean;
+      }[] = [];
+
+      for (const p of (txns ?? []) as any[]) {
         const base = Number(p.vatable_sales) + Number(p.vat_exempt_sales) + Number(p.zero_rated_sales);
         const dt = new Date(`${p.txn_date}T00:00:00`);
         const qtr = `${dt.getFullYear()}-Q${Math.floor(dt.getMonth() / 3) + 1}`;
-        return {
-          paymentId: p.id,
-          refNo: p.ref_no,
-          txnDate: p.txn_date,
-          customerId: p.party_id,
-          customerName: p.party_name ?? "—",
-          atc: rec?.atc_code ?? p.ewt_atc ?? "—",
-          base: rec?.income_base ?? base,
-          withheld: rec?.amount_withheld ?? Number(p.ewt_amount),
-          quarter: rec?.quarter ?? qtr,
-          received: rec?.certificate_received ?? false,
-        };
-      });
+        const wht1Amt = Number(p.wht1_amount ?? 0);
+        const wht2Amt = Number(p.wht2_amount ?? 0);
+
+        if (wht1Amt > 0 || wht2Amt > 0) {
+          if (wht1Amt > 0) {
+            const rec = rmap.get(`${p.id}:1`);
+            out.push({
+              rowKey: `${p.id}:1`,
+              paymentId: p.id,
+              whtSlot: 1,
+              refNo: p.ref_no,
+              txnDate: p.txn_date,
+              customerId: p.party_id,
+              customerName: p.party_name ?? "—",
+              atc: rec?.atc_code ?? atc1,
+              rate: Number(p.wht1_rate ?? 0),
+              base: rec?.income_base ?? base,
+              withheld: rec?.amount_withheld ?? wht1Amt,
+              quarter: rec?.quarter ?? qtr,
+              received: rec?.certificate_received ?? false,
+            });
+          }
+          if (wht2Amt > 0) {
+            const rec = rmap.get(`${p.id}:2`);
+            out.push({
+              rowKey: `${p.id}:2`,
+              paymentId: p.id,
+              whtSlot: 2,
+              refNo: p.ref_no,
+              txnDate: p.txn_date,
+              customerId: p.party_id,
+              customerName: p.party_name ?? "—",
+              atc: rec?.atc_code ?? atc2,
+              rate: Number(p.wht2_rate ?? 0),
+              base: rec?.income_base ?? base,
+              withheld: rec?.amount_withheld ?? wht2Amt,
+              quarter: rec?.quarter ?? qtr,
+              received: rec?.certificate_received ?? false,
+            });
+          }
+        } else {
+          const rec = rmap.get(`${p.id}:1`);
+          out.push({
+            rowKey: `${p.id}:1`,
+            paymentId: p.id,
+            whtSlot: 1,
+            refNo: p.ref_no,
+            txnDate: p.txn_date,
+            customerId: p.party_id,
+            customerName: p.party_name ?? "—",
+            atc: rec?.atc_code ?? p.ewt_atc ?? atc1,
+            rate: 0,
+            base: rec?.income_base ?? base,
+            withheld: rec?.amount_withheld ?? Number(p.ewt_amount),
+            quarter: rec?.quarter ?? qtr,
+            received: rec?.certificate_received ?? false,
+          });
+        }
+      }
+      return out;
     },
   });
 
@@ -799,10 +909,10 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                     </tr>
                   )}
                   {(f2307Q.data ?? []).map((row) => (
-                    <tr key={row.paymentId} className="border-b">
+                    <tr key={row.rowKey} className="border-b">
                       <td className="px-3 py-1.5 font-medium">{row.refNo}</td>
                       <td className="px-3 py-1.5">{row.customerName}</td>
-                      <td className="px-3 py-1.5">{row.atc}</td>
+                      <td className="px-3 py-1.5">{row.atc}{row.rate > 0 ? ` (${row.rate}%)` : ""}</td>
                       <td className="px-3 py-1.5 text-right">₱{peso(row.base)}</td>
                       <td className="px-3 py-1.5 text-right">₱{peso(row.withheld)}</td>
                       <td className="px-3 py-1.5">{row.quarter}</td>
@@ -811,20 +921,29 @@ function InvoiceReportsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                           checked={row.received}
                           disabled={!canWrite}
                           onCheckedChange={async (checked) => {
-                            const { error } = await supabase.from("form_2307_records").upsert(
-                              {
-                                company_id: companyId,
-                                payment_txn_id: row.paymentId,
-                                customer_id: row.customerId,
-                                atc_code: row.atc,
-                                income_base: row.base,
-                                amount_withheld: row.withheld,
-                                quarter: row.quarter,
-                                certificate_received: !!checked,
-                                received_date: checked ? new Date().toISOString().slice(0, 10) : null,
-                              },
-                              { onConflict: "company_id,payment_txn_id" },
+                            const payload: Record<string, unknown> = {
+                              company_id: companyId,
+                              payment_txn_id: row.paymentId,
+                              wht_slot: row.whtSlot,
+                              customer_id: row.customerId,
+                              atc_code: row.atc,
+                              income_base: row.base,
+                              amount_withheld: row.withheld,
+                              quarter: row.quarter,
+                              certificate_received: !!checked,
+                              received_date: checked ? new Date().toISOString().slice(0, 10) : null,
+                            };
+                            let { error } = await supabase.from("form_2307_records").upsert(
+                              payload as any,
+                              { onConflict: "company_id,payment_txn_id,wht_slot" },
                             );
+                            if (error && /wht_slot|constraint/i.test(error.message)) {
+                              delete payload["wht_slot"];
+                              ({ error } = await supabase.from("form_2307_records").upsert(
+                                payload as any,
+                                { onConflict: "company_id,payment_txn_id" },
+                              ));
+                            }
                             if (error) toast.error(error.message);
                             else qc.invalidateQueries({ queryKey: ["form_2307_tracker", companyId] });
                           }}

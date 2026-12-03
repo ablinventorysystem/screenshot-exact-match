@@ -73,6 +73,32 @@ describe("computeInvoiceTotals (VAT-inclusive & dual WHT)", () => {
     const w2 = computeInvoiceTotals([{ qty: 3, rate: 1000, ...vat12 }], { ...incBase, wht2Enabled: true });
     expect(w2.wht2Amount).toBe(133.93);
     expect(w2.totalAmountDue).toBe(2866.07);
+
+    const both = computeInvoiceTotals([{ qty: 3, rate: 1000, ...vat12 }], {
+      ...incBase,
+      wht1Enabled: true,
+      wht2Enabled: true,
+    });
+    expect(both.wht1Amount).toBe(26.79);
+    expect(both.wht2Amount).toBe(133.93);
+    expect(both.totalWht).toBe(160.72);
+    expect(both.totalAmountDue).toBe(2839.28);
+  });
+
+  it("handles 1,249.56 with WHT1 1% and with both WHT1 1% + WHT2 5%", () => {
+    const w1 = computeInvoiceTotals([{ qty: 1, rate: 1249.56, ...vat12 }], { ...incBase, wht1Enabled: true });
+    expect(w1.wht1Amount).toBe(11.16);
+    expect(w1.totalAmountDue).toBe(1238.4);
+
+    const both = computeInvoiceTotals([{ qty: 1, rate: 1249.56, ...vat12 }], {
+      ...incBase,
+      wht1Enabled: true,
+      wht2Enabled: true,
+    });
+    expect(both.wht1Amount).toBe(11.16);
+    expect(both.wht2Amount).toBe(55.78);
+    expect(both.totalWht).toBe(66.94);
+    expect(both.totalAmountDue).toBe(1182.62);
   });
 
   it("handles 1,000.00 with WHT1 1%", () => {

@@ -15,7 +15,6 @@ export function VatWhtTotalsCard({
   wht2Rate,
   onWht2Toggle,
   onWht2RateChange,
-  allowBothWht,
   depositAmount = 0,
   readOnly = false,
 }: {
@@ -30,22 +29,15 @@ export function VatWhtTotalsCard({
   wht2Rate: number;
   onWht2Toggle: (on: boolean) => void;
   onWht2RateChange: (rate: number) => void;
-  allowBothWht: boolean;
   depositAmount?: number | undefined;
   readOnly?: boolean | undefined;
 }) {
   const handleWht1 = (on: boolean) => {
     onWht1Toggle(on);
-    if (on && !allowBothWht && wht2Enabled) {
-      onWht2Toggle(false);
-    }
   };
 
   const handleWht2 = (on: boolean) => {
     onWht2Toggle(on);
-    if (on && !allowBothWht && wht1Enabled) {
-      onWht1Toggle(false);
-    }
   };
 
   return (

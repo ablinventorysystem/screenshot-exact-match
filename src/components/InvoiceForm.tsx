@@ -344,8 +344,6 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
     }
   };
 
-  const allowBothWht = Boolean((company as any)?.allow_both_wht);
-
   const totals = useMemo(() => {
     const validLines = lines.filter((l) => l.item_id && l.qty > 0);
     return computeInvoiceTotals(
@@ -699,6 +697,15 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
             ? [
                 { label: "Create PDF", onClick: () => setPdfOpen(true) },
                 {
+                  label: "Receive payment",
+                  disabled: voided || balance <= 0,
+                  onClick: () =>
+                    void navigate({
+                      to: "/payments/new",
+                      search: { customerId: customerId || undefined, invoiceId },
+                    }),
+                },
+                {
                   label: "Email",
                   onClick: async () => {
                     if (!companyId) return;
@@ -778,7 +785,6 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
             wht1Rate={wht1Rate}
             onWht1Toggle={(on) => {
               setWht1Enabled(on);
-              if (on && !allowBothWht) setWht2Enabled(false);
               setDirty(true);
             }}
             onWht1RateChange={(rate) => {
@@ -789,14 +795,12 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
             wht2Rate={wht2Rate}
             onWht2Toggle={(on) => {
               setWht2Enabled(on);
-              if (on && !allowBothWht) setWht1Enabled(false);
               setDirty(true);
             }}
             onWht2RateChange={(rate) => {
               setWht2Rate(rate);
               setDirty(true);
             }}
-            allowBothWht={allowBothWht}
             depositAmount={computedDeposit}
             readOnly={voided}
           />
@@ -1004,15 +1008,11 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
             </FloatingField>
             <FloatingField label="Creditable Income Tax Withheld (EWT)">
               <Input
-                type="number"
-                min="0"
-                step="any"
-                value={effectiveEwt || ""}
-                disabled={voided || wht1Enabled || wht2Enabled}
-                onChange={(e) => {
-                  setEwtAmount(parseFloat(e.target.value) || 0);
-                  setDirty(true);
-                }}
+                type="text"
+                readOnly
+                disabled
+                className="bg-muted/50 tabular-nums"
+                value={effectiveEwt.toFixed(2)}
               />
             </FloatingField>
             <div className="md:col-span-3">

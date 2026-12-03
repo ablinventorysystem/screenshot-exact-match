@@ -134,7 +134,10 @@ function buildHeaderMap(data: DocxMergeData): Record<string, string> {
   const subFmt = formatDocxMoney(data.subtotal);
   const taxFmt = formatDocxMoney(data.taxAmount);
   const ewtFmt = formatDocxMoney(data.ewtAmount);
+  const wht1Fmt = formatDocxMoney(data.wht1Amount ?? 0);
+  const wht2Fmt = formatDocxMoney(data.wht2Amount ?? 0);
   const totFmt = formatDocxMoney(data.total);
+  const totDueFmt = formatDocxMoney(data.totalAmountDue ?? Math.max(0, data.total - data.ewtAmount));
   const balFmt = formatDocxMoney(data.balance);
 
   return {
@@ -160,7 +163,17 @@ function buildHeaderMap(data: DocxMergeData): Record<string, string> {
     SubTotal: subFmt,
     Tax: taxFmt,
     TaxAmount: taxFmt,
+    TotalSalesVatInclusive: totFmt,
+    LessVAT: taxFmt,
+    NetOfVAT: subFmt,
     EwtAmount: ewtFmt,
+    WithholdingTax1: wht1Fmt,
+    WithholdingTax1Rate: data.wht1Rate ? `${data.wht1Rate}%` : "0%",
+    WithholdingTax1Amount: wht1Fmt,
+    WithholdingTax2: wht2Fmt,
+    WithholdingTax2Rate: data.wht2Rate ? `${data.wht2Rate}%` : "0%",
+    WithholdingTax2Amount: wht2Fmt,
+    TotalAmountDue: totDueFmt,
     Total: totFmt,
     Balance: balFmt,
     Comment: data.comment ?? "",

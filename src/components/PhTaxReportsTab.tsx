@@ -48,12 +48,16 @@ export function PhTaxReportsTab({ fromDate, toDate }: { fromDate: string; toDate
 
   const slsRows = useMemo(() => {
     const txns = (q.data?.txns ?? []).filter((t) => t.type === "invoice" || t.type === "sales_receipt" || t.type === "credit_memo");
-    return txns.map((t) => {
+    return txns.map((t: any) => {
       const c = t.party_id ? q.data?.cmap.get(t.party_id) : undefined;
       const taxable = Number(t.vatable_sales);
       const exempt = Number(t.vat_exempt_sales);
       const zero = Number(t.zero_rated_sales);
       const vat = Number(t.vat_amount);
+      const wht1 = Number(t.wht1_amount ?? 0);
+      const wht2 = Number(t.wht2_amount ?? 0);
+      const ewt = Number(t.ewt_amount ?? 0) || wht1 + wht2;
+      const gross = taxable + exempt + zero + vat;
       return {
         id: t.id,
         date: t.txn_date,
@@ -65,7 +69,11 @@ export function PhTaxReportsTab({ fromDate, toDate }: { fromDate: string; toDate
         zero,
         taxable,
         vat,
-        gross: taxable + exempt + zero + vat,
+        wht1,
+        wht2,
+        ewt,
+        gross,
+        totalDue: Math.max(0, gross - ewt),
         pctTax: Number(t.percentage_tax_amount ?? 0),
       };
     });
@@ -97,36 +105,51 @@ export function PhTaxReportsTab({ fromDate, toDate }: { fromDate: string; toDate
   }, [q.data]);
 
   const ewtSummary = useMemo(() => {
-    const txns = (q.data?.txns ?? []).filter((t) => (t.type === "payment" || t.type === "bill") && Number(t.ewt_amount) > 0);
+    const txns = (q.data?.txns ?? []).filter(
+      (t: any) =>
+        (t.type === "invoice" || t.type === "sales_receipt" || t.type === "payment" || t.type === "bill") &&
+        (Number(t.ewt_amount) > 0 || Number(t.wht1_amount ?? 0) > 0 || Number(t.wht2_amount ?? 0) > 0),
+    );
     const byAtc = new Map<string, { atc: string; dir: string; base: number; withheld: number; count: number }>();
     const payees: { tin: string; name: string; atc: string; dir: string; base: number; withheld: number }[] = [];
+    const atc1 = (company as any)?.default_wht1_atc || "WC010";
+    const atc2 = (company as any)?.default_wht2_atc || "WC158";
 
-    for (const t of txns) {
-      const dir = t.type === "bill" ? "Issued (Vendor)" : "Received (Customer)";
-      const atc = t.ewt_atc || "WC010";
-      const base = Number(t.vatable_sales) + Number(t.vat_exempt_sales) + Number(t.zero_rated_sales);
-      const withheld = Number(t.ewt_amount);
+    const addEntry = (dir: string, atc: string, base: number, withheld: number, party: { tin?: string | null; registered_name?: string | null } | undefined, fallbackName: string | null) => {
       const key = `${dir}::${atc}`;
       const cur = byAtc.get(key) ?? { atc, dir, base: 0, withheld: 0, count: 0 };
       cur.base += base;
       cur.withheld += withheld;
       cur.count += 1;
       byAtc.set(key, cur);
-
-      const party = t.type === "bill"
-        ? (t.party_id ? q.data?.vmap.get(t.party_id) : undefined)
-        : (t.party_id ? q.data?.cmap.get(t.party_id) : undefined);
       payees.push({
         tin: party?.tin ?? "",
-        name: party?.registered_name || t.party_name || "",
+        name: party?.registered_name || fallbackName || "",
         atc,
         dir,
         base,
         withheld,
       });
+    };
+
+    for (const t of txns as any[]) {
+      const dir = t.type === "bill" ? "Issued (Vendor)" : "Received (Customer)";
+      const base = Number(t.vatable_sales) + Number(t.vat_exempt_sales) + Number(t.zero_rated_sales);
+      const party = t.type === "bill"
+        ? (t.party_id ? q.data?.vmap.get(t.party_id) : undefined)
+        : (t.party_id ? q.data?.cmap.get(t.party_id) : undefined);
+
+      const w1 = Number(t.wht1_amount ?? 0);
+      const w2 = Number(t.wht2_amount ?? 0);
+      if (w1 > 0 || w2 > 0) {
+        if (w1 > 0) addEntry(dir, atc1, base, w1, party, t.party_name);
+        if (w2 > 0) addEntry(dir, atc2, base, w2, party, t.party_name);
+      } else {
+        addEntry(dir, t.ewt_atc || atc1, base, Number(t.ewt_amount), party, t.party_name);
+      }
     }
     return { byAtc: Array.from(byAtc.values()), payees };
-  }, [q.data]);
+  }, [q.data, company]);
 
   const outVat = slsRows.reduce((s, r) => s + r.vat, 0);
   const inVatClaimable = slpRows.filter((r) => r.claimable).reduce((s, r) => s + r.vat, 0);
