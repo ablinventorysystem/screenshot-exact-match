@@ -23,7 +23,7 @@ export const NAV: NavItem[] = [
     { title: "Items", to: "/items" }, { title: "Lots/Serials", to: "/lots-serials" }, { title: "Locations", to: "/locations" },
     { title: "Transfers", to: "/transfers" }, { title: "Adjustments", to: "/adjustments" }, { title: "Trace", to: "/trace" }] },
   { title: "Purchasing", icon: ShoppingCart, children: [
-    { title: "Vendors", to: "/vendors" }, { title: "Purchase orders", to: "/purchase-orders" }, { title: "Receipts", to: "/receipts" }, { title: "Bills", to: "/bills" }] },
+    { title: "Vendors", to: "/vendors" }, { title: "Purchase orders", to: "/purchase-orders" }, { title: "Receipts", to: "/receipts" }, { title: "Bills", to: "/bills" }, { title: "Returns to vendors", to: "/returns-to-vendors" }] },
   { title: "Sales", icon: BadgeDollarSign, children: [
     { title: "Customers", to: "/customers" }, { title: "Estimates", to: "/estimates" }, { title: "Sales orders", to: "/sales-orders" },
     { title: "Invoices", to: "/invoices" }, { title: "Sales receipts", to: "/sales-receipts" }, { title: "Payments", to: "/payments" },
