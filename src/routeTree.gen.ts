@@ -48,6 +48,7 @@ import { Route as AuthenticatedPurchaseOrdersNewRouteImport } from './routes/_au
 import { Route as AuthenticatedReturnsToVendorsNewRouteImport } from './routes/_authenticated/returns-to-vendors_.new'
 import { Route as AuthenticatedReturnsNewRouteImport } from './routes/_authenticated/returns_.new'
 import { Route as AuthenticatedSalesOrdersNewRouteImport } from './routes/_authenticated/sales-orders_.new'
+import { Route as AuthenticatedSalesReceiptsNewRouteImport } from './routes/_authenticated/sales-receipts_.new'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsFormTemplatesRouteImport } from './routes/_authenticated/settings/form-templates'
 import { Route as AuthenticatedSettingsIntegrationsRouteImport } from './routes/_authenticated/settings/integrations'
@@ -55,6 +56,8 @@ import { Route as AuthenticatedSettingsQuickbooksRouteImport } from './routes/_a
 import { Route as AuthenticatedSettingsTaxRouteImport } from './routes/_authenticated/settings/tax'
 import { Route as AuthenticatedSettingsUsersRouteImport } from './routes/_authenticated/settings/users'
 import { Route as AuthenticatedShipmentsNewRouteImport } from './routes/_authenticated/shipments_.new'
+import { Route as AuthenticatedSettingsFormTemplatesDesignerIdRouteImport } from './routes/_authenticated/settings/form-templates_.designer.$id'
+import { Route as AuthenticatedSettingsFormTemplatesDesignerNewRouteImport } from './routes/_authenticated/settings/form-templates_.designer.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -263,6 +266,12 @@ const AuthenticatedSalesOrdersNewRoute =
     path: '/sales-orders/new',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedSalesReceiptsNewRoute =
+  AuthenticatedSalesReceiptsNewRouteImport.update({
+    id: '/sales-receipts_/new',
+    path: '/sales-receipts/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSettingsIndexRoute =
   AuthenticatedSettingsIndexRouteImport.update({
     id: '/settings/',
@@ -305,6 +314,18 @@ const AuthenticatedShipmentsNewRoute =
     path: '/shipments/new',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedSettingsFormTemplatesDesignerIdRoute =
+  AuthenticatedSettingsFormTemplatesDesignerIdRouteImport.update({
+    id: '/settings/form-templates_/designer/$id',
+    path: '/settings/form-templates/designer/$id',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsFormTemplatesDesignerNewRoute =
+  AuthenticatedSettingsFormTemplatesDesignerNewRouteImport.update({
+    id: '/settings/form-templates_/designer/new',
+    path: '/settings/form-templates/designer/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -345,6 +366,7 @@ export interface FileRoutesByFullPath {
   '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/returns/new': typeof AuthenticatedReturnsNewRoute
   '/sales-orders/new': typeof AuthenticatedSalesOrdersNewRoute
+  '/sales-receipts/new': typeof AuthenticatedSalesReceiptsNewRoute
   '/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
@@ -352,6 +374,8 @@ export interface FileRoutesByFullPath {
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/shipments/new': typeof AuthenticatedShipmentsNewRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/settings/form-templates/designer/$id': typeof AuthenticatedSettingsFormTemplatesDesignerIdRoute
+  '/settings/form-templates/designer/new': typeof AuthenticatedSettingsFormTemplatesDesignerNewRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -392,6 +416,7 @@ export interface FileRoutesByTo {
   '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/returns/new': typeof AuthenticatedReturnsNewRoute
   '/sales-orders/new': typeof AuthenticatedSalesOrdersNewRoute
+  '/sales-receipts/new': typeof AuthenticatedSalesReceiptsNewRoute
   '/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
@@ -399,6 +424,8 @@ export interface FileRoutesByTo {
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/shipments/new': typeof AuthenticatedShipmentsNewRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/settings/form-templates/designer/$id': typeof AuthenticatedSettingsFormTemplatesDesignerIdRoute
+  '/settings/form-templates/designer/new': typeof AuthenticatedSettingsFormTemplatesDesignerNewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -441,6 +468,7 @@ export interface FileRoutesById {
   '/_authenticated/returns-to-vendors_/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/_authenticated/returns_/new': typeof AuthenticatedReturnsNewRoute
   '/_authenticated/sales-orders_/new': typeof AuthenticatedSalesOrdersNewRoute
+  '/_authenticated/sales-receipts_/new': typeof AuthenticatedSalesReceiptsNewRoute
   '/_authenticated/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/_authenticated/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/_authenticated/settings/quickbooks': typeof AuthenticatedSettingsQuickbooksRoute
@@ -448,6 +476,8 @@ export interface FileRoutesById {
   '/_authenticated/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/_authenticated/shipments_/new': typeof AuthenticatedShipmentsNewRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/settings/form-templates_/designer/$id': typeof AuthenticatedSettingsFormTemplatesDesignerIdRoute
+  '/_authenticated/settings/form-templates_/designer/new': typeof AuthenticatedSettingsFormTemplatesDesignerNewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -490,6 +520,7 @@ export interface FileRouteTypes {
     | '/returns-to-vendors/new'
     | '/returns/new'
     | '/sales-orders/new'
+    | '/sales-receipts/new'
     | '/settings/form-templates'
     | '/settings/integrations'
     | '/settings/quickbooks'
@@ -497,6 +528,8 @@ export interface FileRouteTypes {
     | '/settings/users'
     | '/shipments/new'
     | '/settings/'
+    | '/settings/form-templates/designer/$id'
+    | '/settings/form-templates/designer/new'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -537,6 +570,7 @@ export interface FileRouteTypes {
     | '/returns-to-vendors/new'
     | '/returns/new'
     | '/sales-orders/new'
+    | '/sales-receipts/new'
     | '/settings/form-templates'
     | '/settings/integrations'
     | '/settings/quickbooks'
@@ -544,6 +578,8 @@ export interface FileRouteTypes {
     | '/settings/users'
     | '/shipments/new'
     | '/settings'
+    | '/settings/form-templates/designer/$id'
+    | '/settings/form-templates/designer/new'
   id:
     | '__root__'
     | '/'
@@ -585,6 +621,7 @@ export interface FileRouteTypes {
     | '/_authenticated/returns-to-vendors_/new'
     | '/_authenticated/returns_/new'
     | '/_authenticated/sales-orders_/new'
+    | '/_authenticated/sales-receipts_/new'
     | '/_authenticated/settings/form-templates'
     | '/_authenticated/settings/integrations'
     | '/_authenticated/settings/quickbooks'
@@ -592,6 +629,8 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/users'
     | '/_authenticated/shipments_/new'
     | '/_authenticated/settings/'
+    | '/_authenticated/settings/form-templates_/designer/$id'
+    | '/_authenticated/settings/form-templates_/designer/new'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -875,6 +914,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSalesOrdersNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/sales-receipts_/new': {
+      id: '/_authenticated/sales-receipts_/new'
+      path: '/sales-receipts/new'
+      fullPath: '/sales-receipts/new'
+      preLoaderRoute: typeof AuthenticatedSalesReceiptsNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings/': {
       id: '/_authenticated/settings/'
       path: '/settings'
@@ -924,6 +970,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedShipmentsNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/settings/form-templates_/designer/$id': {
+      id: '/_authenticated/settings/form-templates_/designer/$id'
+      path: '/settings/form-templates/designer/$id'
+      fullPath: '/settings/form-templates/designer/$id'
+      preLoaderRoute: typeof AuthenticatedSettingsFormTemplatesDesignerIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/form-templates_/designer/new': {
+      id: '/_authenticated/settings/form-templates_/designer/new'
+      path: '/settings/form-templates/designer/new'
+      fullPath: '/settings/form-templates/designer/new'
+      preLoaderRoute: typeof AuthenticatedSettingsFormTemplatesDesignerNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -964,6 +1024,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedReturnsToVendorsNewRoute: typeof AuthenticatedReturnsToVendorsNewRoute
   AuthenticatedReturnsNewRoute: typeof AuthenticatedReturnsNewRoute
   AuthenticatedSalesOrdersNewRoute: typeof AuthenticatedSalesOrdersNewRoute
+  AuthenticatedSalesReceiptsNewRoute: typeof AuthenticatedSalesReceiptsNewRoute
   AuthenticatedSettingsFormTemplatesRoute: typeof AuthenticatedSettingsFormTemplatesRoute
   AuthenticatedSettingsIntegrationsRoute: typeof AuthenticatedSettingsIntegrationsRoute
   AuthenticatedSettingsQuickbooksRoute: typeof AuthenticatedSettingsQuickbooksRoute
@@ -971,6 +1032,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsUsersRoute: typeof AuthenticatedSettingsUsersRoute
   AuthenticatedShipmentsNewRoute: typeof AuthenticatedShipmentsNewRoute
   AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
+  AuthenticatedSettingsFormTemplatesDesignerIdRoute: typeof AuthenticatedSettingsFormTemplatesDesignerIdRoute
+  AuthenticatedSettingsFormTemplatesDesignerNewRoute: typeof AuthenticatedSettingsFormTemplatesDesignerNewRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -1010,6 +1073,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedReturnsToVendorsNewRoute: AuthenticatedReturnsToVendorsNewRoute,
   AuthenticatedReturnsNewRoute: AuthenticatedReturnsNewRoute,
   AuthenticatedSalesOrdersNewRoute: AuthenticatedSalesOrdersNewRoute,
+  AuthenticatedSalesReceiptsNewRoute: AuthenticatedSalesReceiptsNewRoute,
   AuthenticatedSettingsFormTemplatesRoute:
     AuthenticatedSettingsFormTemplatesRoute,
   AuthenticatedSettingsIntegrationsRoute:
@@ -1019,6 +1083,10 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsUsersRoute: AuthenticatedSettingsUsersRoute,
   AuthenticatedShipmentsNewRoute: AuthenticatedShipmentsNewRoute,
   AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
+  AuthenticatedSettingsFormTemplatesDesignerIdRoute:
+    AuthenticatedSettingsFormTemplatesDesignerIdRoute,
+  AuthenticatedSettingsFormTemplatesDesignerNewRoute:
+    AuthenticatedSettingsFormTemplatesDesignerNewRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
