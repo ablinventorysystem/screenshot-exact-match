@@ -44,6 +44,7 @@ import { Route as AuthenticatedTransfersRouteImport } from './routes/_authentica
 import { Route as AuthenticatedVendorsRouteImport } from './routes/_authenticated/vendors'
 import { Route as AuthenticatedWorkOrdersRouteImport } from './routes/_authenticated/work-orders'
 import { Route as AuthenticatedInvoicesNewRouteImport } from './routes/_authenticated/invoices_.new'
+import { Route as AuthenticatedPaymentsNewRouteImport } from './routes/_authenticated/payments_.new'
 import { Route as AuthenticatedPurchaseOrdersNewRouteImport } from './routes/_authenticated/purchase-orders_.new'
 import { Route as AuthenticatedReturnsToVendorsNewRouteImport } from './routes/_authenticated/returns-to-vendors_.new'
 import { Route as AuthenticatedReturnsNewRouteImport } from './routes/_authenticated/returns_.new'
@@ -243,6 +244,12 @@ const AuthenticatedInvoicesNewRoute =
     path: '/invoices/new',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedPaymentsNewRoute =
+  AuthenticatedPaymentsNewRouteImport.update({
+    id: '/payments_/new',
+    path: '/payments/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedPurchaseOrdersNewRoute =
   AuthenticatedPurchaseOrdersNewRouteImport.update({
     id: '/purchase-orders_/new',
@@ -362,6 +369,7 @@ export interface FileRoutesByFullPath {
   '/vendors': typeof AuthenticatedVendorsRoute
   '/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/invoices/new': typeof AuthenticatedInvoicesNewRoute
+  '/payments/new': typeof AuthenticatedPaymentsNewRoute
   '/purchase-orders/new': typeof AuthenticatedPurchaseOrdersNewRoute
   '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/returns/new': typeof AuthenticatedReturnsNewRoute
@@ -412,6 +420,7 @@ export interface FileRoutesByTo {
   '/vendors': typeof AuthenticatedVendorsRoute
   '/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/invoices/new': typeof AuthenticatedInvoicesNewRoute
+  '/payments/new': typeof AuthenticatedPaymentsNewRoute
   '/purchase-orders/new': typeof AuthenticatedPurchaseOrdersNewRoute
   '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/returns/new': typeof AuthenticatedReturnsNewRoute
@@ -464,6 +473,7 @@ export interface FileRoutesById {
   '/_authenticated/vendors': typeof AuthenticatedVendorsRoute
   '/_authenticated/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/_authenticated/invoices_/new': typeof AuthenticatedInvoicesNewRoute
+  '/_authenticated/payments_/new': typeof AuthenticatedPaymentsNewRoute
   '/_authenticated/purchase-orders_/new': typeof AuthenticatedPurchaseOrdersNewRoute
   '/_authenticated/returns-to-vendors_/new': typeof AuthenticatedReturnsToVendorsNewRoute
   '/_authenticated/returns_/new': typeof AuthenticatedReturnsNewRoute
@@ -516,6 +526,7 @@ export interface FileRouteTypes {
     | '/vendors'
     | '/work-orders'
     | '/invoices/new'
+    | '/payments/new'
     | '/purchase-orders/new'
     | '/returns-to-vendors/new'
     | '/returns/new'
@@ -566,6 +577,7 @@ export interface FileRouteTypes {
     | '/vendors'
     | '/work-orders'
     | '/invoices/new'
+    | '/payments/new'
     | '/purchase-orders/new'
     | '/returns-to-vendors/new'
     | '/returns/new'
@@ -617,6 +629,7 @@ export interface FileRouteTypes {
     | '/_authenticated/vendors'
     | '/_authenticated/work-orders'
     | '/_authenticated/invoices_/new'
+    | '/_authenticated/payments_/new'
     | '/_authenticated/purchase-orders_/new'
     | '/_authenticated/returns-to-vendors_/new'
     | '/_authenticated/returns_/new'
@@ -886,6 +899,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedInvoicesNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/payments_/new': {
+      id: '/_authenticated/payments_/new'
+      path: '/payments/new'
+      fullPath: '/payments/new'
+      preLoaderRoute: typeof AuthenticatedPaymentsNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/purchase-orders_/new': {
       id: '/_authenticated/purchase-orders_/new'
       path: '/purchase-orders/new'
@@ -1020,6 +1040,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedVendorsRoute: typeof AuthenticatedVendorsRoute
   AuthenticatedWorkOrdersRoute: typeof AuthenticatedWorkOrdersRoute
   AuthenticatedInvoicesNewRoute: typeof AuthenticatedInvoicesNewRoute
+  AuthenticatedPaymentsNewRoute: typeof AuthenticatedPaymentsNewRoute
   AuthenticatedPurchaseOrdersNewRoute: typeof AuthenticatedPurchaseOrdersNewRoute
   AuthenticatedReturnsToVendorsNewRoute: typeof AuthenticatedReturnsToVendorsNewRoute
   AuthenticatedReturnsNewRoute: typeof AuthenticatedReturnsNewRoute
@@ -1069,6 +1090,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedVendorsRoute: AuthenticatedVendorsRoute,
   AuthenticatedWorkOrdersRoute: AuthenticatedWorkOrdersRoute,
   AuthenticatedInvoicesNewRoute: AuthenticatedInvoicesNewRoute,
+  AuthenticatedPaymentsNewRoute: AuthenticatedPaymentsNewRoute,
   AuthenticatedPurchaseOrdersNewRoute: AuthenticatedPurchaseOrdersNewRoute,
   AuthenticatedReturnsToVendorsNewRoute: AuthenticatedReturnsToVendorsNewRoute,
   AuthenticatedReturnsNewRoute: AuthenticatedReturnsNewRoute,

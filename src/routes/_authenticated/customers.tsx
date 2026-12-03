@@ -312,6 +312,7 @@ function CustomerCreateDrawer({
 
 function CustomerDetail({ customerId, onBack }: { customerId: string; onBack: () => void }) {
   const { companyId, canWrite } = useCompany();
+  const navigate = useNavigate();
   const qc = useQueryClient();
 
   const custQ = useQuery({
@@ -408,7 +409,26 @@ function CustomerDetail({ customerId, onBack }: { customerId: string; onBack: ()
           Back to customers
         </Button>
       </div>
-      <PageHeader title={custQ.data.name} subtitle={custQ.data.tin ? `TIN ${custQ.data.tin}` : "No TIN on file"} />
+      <PageHeader
+        title={custQ.data.name}
+        subtitle={custQ.data.tin ? `TIN ${custQ.data.tin}` : "No TIN on file"}
+        actions={
+          canWrite ? (
+            <Button
+              size="sm"
+              className="rounded-[6px]"
+              onClick={() =>
+                void navigate({
+                  to: "/payments/new",
+                  search: { customerId, invoiceId: undefined },
+                })
+              }
+            >
+              Receive payment
+            </Button>
+          ) : undefined
+        }
+      />
       <Tabs defaultValue="general">
         <TabsList className="mb-4">
           <TabsTrigger value="general">General</TabsTrigger>
