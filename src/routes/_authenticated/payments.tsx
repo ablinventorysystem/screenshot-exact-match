@@ -103,11 +103,11 @@ function PaymentsPage() {
       .eq("payment_id", row.id);
 
     for (const app of (apps ?? []) as any[]) {
-      const { data: inv } = await supabase
+      const { data: inv } = await (supabase
         .from("transactions")
         .select("id, balance, amount_due, total, wht1_amount, wht2_amount, ewt_amount")
         .eq("id", app.invoice_id)
-        .maybeSingle();
+        .maybeSingle() as any);
       if (inv) {
         const origDue = Number((inv as any).amount_due || (inv as any).total || 0);
         const restored = Math.min(origDue, round2(Number((inv as any).balance ?? 0) + Number(app.amount ?? 0)));

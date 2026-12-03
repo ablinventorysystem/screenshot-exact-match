@@ -120,7 +120,7 @@ export function computePaymentSummary(params: {
 export function deriveInvoiceStatus(params: {
   openBalance: number;
   originalAmountDue: number;
-  voided?: boolean;
+  voided?: boolean | undefined;
 }): "open" | "partially_paid" | "paid" | "void" {
   if (params.voided) return "void";
   if (params.openBalance <= 0.005) return "paid";

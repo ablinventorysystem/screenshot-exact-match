@@ -78,7 +78,7 @@ class HistoryErrorBoundary extends Component<
   static getDerivedStateFromError(err: Error) {
     return { hasError: true, message: err?.message ?? "Unexpected error" };
   }
-  render() {
+  override render() {
     if (this.state.hasError) {
       return (
         <div className="rounded-[6px] border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
@@ -550,7 +550,7 @@ export function ItemHistoryModal({
 
   return (
     <Dialog open={!!item} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="w-[95vw] max-w-[1100px] rounded-[10px] p-5" showCloseButton={false}>
+      <DialogContent className="w-[95vw] max-w-[1100px] rounded-[10px] p-5">
         <DialogHeader className="flex flex-row items-center justify-between space-y-0 border-b pb-3">
           <DialogTitle className="text-base font-semibold">
             History | <span className="text-teal">{item?.name ?? ""}</span>

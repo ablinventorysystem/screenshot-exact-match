@@ -102,7 +102,7 @@ function InvoicesPage() {
       .order("ref_no", { ascending: false })
       .range((a.page - 1) * a.pageSize, a.page * a.pageSize - 1);
     if (error) throw error;
-    return { rows: (data ?? []) as InvRow[], total: count ?? 0 };
+    return { rows: (data ?? []) as unknown as InvRow[], total: count ?? 0 };
   };
 
   const columns: Column<InvRow>[] = [

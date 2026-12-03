@@ -35,6 +35,12 @@ export interface BirInvoicePdfData {
   ewtAtc?: string | null;
   ewtRate?: number;
   ewtAmount: number;
+  wht1Rate?: number;
+  wht1Amount?: number;
+  wht1Atc?: string | null;
+  wht2Rate?: number;
+  wht2Amount?: number;
+  wht2Atc?: string | null;
   total: number;
   amountDue: number;
   notes?: string | null;

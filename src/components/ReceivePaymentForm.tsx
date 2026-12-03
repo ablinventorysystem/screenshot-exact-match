@@ -128,7 +128,7 @@ export function ReceivePaymentForm({
         .eq("company_id", companyId)
         .eq("party_id", customerId)
         .eq("voided", false)
-        .in("type", ["invoice", "journal_entry"])
+        .in("type", ["invoice", "journal_entry"] as any)
         .gt("balance", 0)
         .order("due_date", { ascending: true, nullsFirst: false })
         .order("txn_date", { ascending: true });

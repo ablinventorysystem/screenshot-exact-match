@@ -81,6 +81,11 @@ export interface DocxMergeData {
   subtotal: number;
   taxAmount: number;
   ewtAmount: number;
+  wht1Rate?: number;
+  wht1Amount?: number;
+  wht2Rate?: number;
+  wht2Amount?: number;
+  totalAmountDue?: number;
   total: number;
   balance: number;
   comment?: string | null;
