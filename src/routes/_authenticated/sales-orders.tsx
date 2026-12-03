@@ -24,6 +24,7 @@ import { downloadBirPdf } from "@/components/BirInvoicePdf";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { CustomerSelect, ItemSelect, type CustomerOption, type ItemOption } from "@/components/EntitySelects";
 import { SalesOrderActionModals, type ActiveActionModal, type SoHeader, type SoLine } from "@/components/SalesOrderActions";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -503,7 +504,7 @@ function SalesOrdersPage() {
       <QuickViewSheet soId={quickViewId} onClose={() => setQuickViewId(null)} />
 
       {/* Transaction History Side Panel */}
-      <HistorySheet soId={historyId} onClose={() => setHistoryId(null)} />
+      <TransactionHistorySheet txnId={historyId} onClose={() => setHistoryId(null)} />
 
       {/* Action Modals from Row Chevron Menu */}
       {rowModal && company && (

@@ -34,6 +34,7 @@ import { Route as AuthenticatedReceiptsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedRentalsRouteImport } from './routes/_authenticated/rentals'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
 import { Route as AuthenticatedReturnsRouteImport } from './routes/_authenticated/returns'
+import { Route as AuthenticatedReturnsToVendorsRouteImport } from './routes/_authenticated/returns-to-vendors'
 import { Route as AuthenticatedRmasRouteImport } from './routes/_authenticated/rmas'
 import { Route as AuthenticatedSalesOrdersRouteImport } from './routes/_authenticated/sales-orders'
 import { Route as AuthenticatedSalesReceiptsRouteImport } from './routes/_authenticated/sales-receipts'
@@ -44,6 +45,8 @@ import { Route as AuthenticatedVendorsRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedWorkOrdersRouteImport } from './routes/_authenticated/work-orders'
 import { Route as AuthenticatedInvoicesNewRouteImport } from './routes/_authenticated/invoices_.new'
 import { Route as AuthenticatedPurchaseOrdersNewRouteImport } from './routes/_authenticated/purchase-orders_.new'
+import { Route as AuthenticatedReturnsToVendorsNewRouteImport } from './routes/_authenticated/returns-to-vendors_.new'
+import { Route as AuthenticatedReturnsNewRouteImport } from './routes/_authenticated/returns_.new'
 import { Route as AuthenticatedSalesOrdersNewRouteImport } from './routes/_authenticated/sales-orders_.new'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsFormTemplatesRouteImport } from './routes/_authenticated/settings/form-templates'
@@ -183,6 +186,12 @@ const AuthenticatedReturnsRoute = AuthenticatedReturnsRouteImport.update({
   path: '/returns',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedReturnsToVendorsRoute =
+  AuthenticatedReturnsToVendorsRouteImport.update({
+    id: '/returns-to-vendors',
+    path: '/returns-to-vendors',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedRmasRoute = AuthenticatedRmasRouteImport.update({
   id: '/rmas',
   path: '/rmas',
@@ -237,6 +246,17 @@ const AuthenticatedPurchaseOrdersNewRoute =
     path: '/purchase-orders/new',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedReturnsToVendorsNewRoute =
+  AuthenticatedReturnsToVendorsNewRouteImport.update({
+    id: '/returns-to-vendors_/new',
+    path: '/returns-to-vendors/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedReturnsNewRoute = AuthenticatedReturnsNewRouteImport.update({
+  id: '/returns_/new',
+  path: '/returns/new',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedSalesOrdersNewRoute =
   AuthenticatedSalesOrdersNewRouteImport.update({
     id: '/sales-orders_/new',
@@ -311,6 +331,7 @@ export interface FileRoutesByFullPath {
   '/rentals': typeof AuthenticatedRentalsRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/returns': typeof AuthenticatedReturnsRoute
+  '/returns-to-vendors': typeof AuthenticatedReturnsToVendorsRoute
   '/rmas': typeof AuthenticatedRmasRoute
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/sales-receipts': typeof AuthenticatedSalesReceiptsRoute
@@ -321,6 +342,8 @@ export interface FileRoutesByFullPath {
   '/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/invoices/new': typeof AuthenticatedInvoicesNewRoute
   '/purchase-orders/new': typeof AuthenticatedPurchaseOrdersNewRoute
+  '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
+  '/returns/new': typeof AuthenticatedReturnsNewRoute
   '/sales-orders/new': typeof AuthenticatedSalesOrdersNewRoute
   '/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
@@ -355,6 +378,7 @@ export interface FileRoutesByTo {
   '/rentals': typeof AuthenticatedRentalsRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/returns': typeof AuthenticatedReturnsRoute
+  '/returns-to-vendors': typeof AuthenticatedReturnsToVendorsRoute
   '/rmas': typeof AuthenticatedRmasRoute
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/sales-receipts': typeof AuthenticatedSalesReceiptsRoute
@@ -365,6 +389,8 @@ export interface FileRoutesByTo {
   '/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/invoices/new': typeof AuthenticatedInvoicesNewRoute
   '/purchase-orders/new': typeof AuthenticatedPurchaseOrdersNewRoute
+  '/returns-to-vendors/new': typeof AuthenticatedReturnsToVendorsNewRoute
+  '/returns/new': typeof AuthenticatedReturnsNewRoute
   '/sales-orders/new': typeof AuthenticatedSalesOrdersNewRoute
   '/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
@@ -401,6 +427,7 @@ export interface FileRoutesById {
   '/_authenticated/rentals': typeof AuthenticatedRentalsRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/returns': typeof AuthenticatedReturnsRoute
+  '/_authenticated/returns-to-vendors': typeof AuthenticatedReturnsToVendorsRoute
   '/_authenticated/rmas': typeof AuthenticatedRmasRoute
   '/_authenticated/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/_authenticated/sales-receipts': typeof AuthenticatedSalesReceiptsRoute
@@ -411,6 +438,8 @@ export interface FileRoutesById {
   '/_authenticated/work-orders': typeof AuthenticatedWorkOrdersRoute
   '/_authenticated/invoices_/new': typeof AuthenticatedInvoicesNewRoute
   '/_authenticated/purchase-orders_/new': typeof AuthenticatedPurchaseOrdersNewRoute
+  '/_authenticated/returns-to-vendors_/new': typeof AuthenticatedReturnsToVendorsNewRoute
+  '/_authenticated/returns_/new': typeof AuthenticatedReturnsNewRoute
   '/_authenticated/sales-orders_/new': typeof AuthenticatedSalesOrdersNewRoute
   '/_authenticated/settings/form-templates': typeof AuthenticatedSettingsFormTemplatesRoute
   '/_authenticated/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
@@ -447,6 +476,7 @@ export interface FileRouteTypes {
     | '/rentals'
     | '/reports'
     | '/returns'
+    | '/returns-to-vendors'
     | '/rmas'
     | '/sales-orders'
     | '/sales-receipts'
@@ -457,6 +487,8 @@ export interface FileRouteTypes {
     | '/work-orders'
     | '/invoices/new'
     | '/purchase-orders/new'
+    | '/returns-to-vendors/new'
+    | '/returns/new'
     | '/sales-orders/new'
     | '/settings/form-templates'
     | '/settings/integrations'
@@ -491,6 +523,7 @@ export interface FileRouteTypes {
     | '/rentals'
     | '/reports'
     | '/returns'
+    | '/returns-to-vendors'
     | '/rmas'
     | '/sales-orders'
     | '/sales-receipts'
@@ -501,6 +534,8 @@ export interface FileRouteTypes {
     | '/work-orders'
     | '/invoices/new'
     | '/purchase-orders/new'
+    | '/returns-to-vendors/new'
+    | '/returns/new'
     | '/sales-orders/new'
     | '/settings/form-templates'
     | '/settings/integrations'
@@ -536,6 +571,7 @@ export interface FileRouteTypes {
     | '/_authenticated/rentals'
     | '/_authenticated/reports'
     | '/_authenticated/returns'
+    | '/_authenticated/returns-to-vendors'
     | '/_authenticated/rmas'
     | '/_authenticated/sales-orders'
     | '/_authenticated/sales-receipts'
@@ -546,6 +582,8 @@ export interface FileRouteTypes {
     | '/_authenticated/work-orders'
     | '/_authenticated/invoices_/new'
     | '/_authenticated/purchase-orders_/new'
+    | '/_authenticated/returns-to-vendors_/new'
+    | '/_authenticated/returns_/new'
     | '/_authenticated/sales-orders_/new'
     | '/_authenticated/settings/form-templates'
     | '/_authenticated/settings/integrations'
@@ -739,6 +777,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedReturnsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/returns-to-vendors': {
+      id: '/_authenticated/returns-to-vendors'
+      path: '/returns-to-vendors'
+      fullPath: '/returns-to-vendors'
+      preLoaderRoute: typeof AuthenticatedReturnsToVendorsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/rmas': {
       id: '/_authenticated/rmas'
       path: '/rmas'
@@ -807,6 +852,20 @@ declare module '@tanstack/react-router' {
       path: '/purchase-orders/new'
       fullPath: '/purchase-orders/new'
       preLoaderRoute: typeof AuthenticatedPurchaseOrdersNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/returns-to-vendors_/new': {
+      id: '/_authenticated/returns-to-vendors_/new'
+      path: '/returns-to-vendors/new'
+      fullPath: '/returns-to-vendors/new'
+      preLoaderRoute: typeof AuthenticatedReturnsToVendorsNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/returns_/new': {
+      id: '/_authenticated/returns_/new'
+      path: '/returns/new'
+      fullPath: '/returns/new'
+      preLoaderRoute: typeof AuthenticatedReturnsNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/sales-orders_/new': {
@@ -891,6 +950,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedRentalsRoute: typeof AuthenticatedRentalsRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedReturnsRoute: typeof AuthenticatedReturnsRoute
+  AuthenticatedReturnsToVendorsRoute: typeof AuthenticatedReturnsToVendorsRoute
   AuthenticatedRmasRoute: typeof AuthenticatedRmasRoute
   AuthenticatedSalesOrdersRoute: typeof AuthenticatedSalesOrdersRoute
   AuthenticatedSalesReceiptsRoute: typeof AuthenticatedSalesReceiptsRoute
@@ -901,6 +961,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedWorkOrdersRoute: typeof AuthenticatedWorkOrdersRoute
   AuthenticatedInvoicesNewRoute: typeof AuthenticatedInvoicesNewRoute
   AuthenticatedPurchaseOrdersNewRoute: typeof AuthenticatedPurchaseOrdersNewRoute
+  AuthenticatedReturnsToVendorsNewRoute: typeof AuthenticatedReturnsToVendorsNewRoute
+  AuthenticatedReturnsNewRoute: typeof AuthenticatedReturnsNewRoute
   AuthenticatedSalesOrdersNewRoute: typeof AuthenticatedSalesOrdersNewRoute
   AuthenticatedSettingsFormTemplatesRoute: typeof AuthenticatedSettingsFormTemplatesRoute
   AuthenticatedSettingsIntegrationsRoute: typeof AuthenticatedSettingsIntegrationsRoute
@@ -934,6 +996,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedRentalsRoute: AuthenticatedRentalsRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedReturnsRoute: AuthenticatedReturnsRoute,
+  AuthenticatedReturnsToVendorsRoute: AuthenticatedReturnsToVendorsRoute,
   AuthenticatedRmasRoute: AuthenticatedRmasRoute,
   AuthenticatedSalesOrdersRoute: AuthenticatedSalesOrdersRoute,
   AuthenticatedSalesReceiptsRoute: AuthenticatedSalesReceiptsRoute,
@@ -944,6 +1007,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedWorkOrdersRoute: AuthenticatedWorkOrdersRoute,
   AuthenticatedInvoicesNewRoute: AuthenticatedInvoicesNewRoute,
   AuthenticatedPurchaseOrdersNewRoute: AuthenticatedPurchaseOrdersNewRoute,
+  AuthenticatedReturnsToVendorsNewRoute: AuthenticatedReturnsToVendorsNewRoute,
+  AuthenticatedReturnsNewRoute: AuthenticatedReturnsNewRoute,
   AuthenticatedSalesOrdersNewRoute: AuthenticatedSalesOrdersNewRoute,
   AuthenticatedSettingsFormTemplatesRoute:
     AuthenticatedSettingsFormTemplatesRoute,

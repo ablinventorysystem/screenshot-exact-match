@@ -10,6 +10,8 @@ import { roundQty } from "@/lib/inventory";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable, type Column, type FetchArgs } from "@/components/DataTable";
 import { PurchaseOrderForm as SharedPurchaseOrderForm } from "@/components/PurchaseOrderForm";
+import { CreatePdfDialog } from "@/components/CreatePdfDialog";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { writeAuditLog } from "@/lib/txn-lookups";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,6 +71,8 @@ function PurchaseOrdersPage() {
   }
 
   const qc = useQueryClient();
+  const [pdfIds, setPdfIds] = useState<string[] | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ id: string; ref: string } | null>(null);
 
   const batchUpdate = async (rows: PoRow[], patch: Record<string, unknown>, actionName: string) => {
     if (!companyId || rows.length === 0) return;
@@ -201,20 +205,70 @@ function PurchaseOrdersPage() {
             { value: "voided", label: "Voided" },
           ]}
           rowActions={[
-            { label: "Open PO", onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false } }) },
+            { label: "Quick view", onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false } }) },
+            { label: "Create PDF", onSelect: (rows) => rows[0] && setPdfIds([rows[0].id]) },
+            {
+              label: "Email",
+              onSelect: async (rows) => {
+                if (!rows[0] || !companyId) return;
+                await writeAuditLog(companyId, "emailed", "purchase_order", rows[0].id, { ref_no: rows[0].ref_no });
+                toast.success(`Email prepared for ${rows[0].ref_no}`);
+              },
+            },
+            { label: "Approve", separatorBefore: true, onSelect: (rows) => void batchApprove(rows) },
+            { label: "Receive", onSelect: (rows) => void navigate({ to: "/receipts", search: { poId: rows[0]?.id } }) },
+            {
+              label: "Create invoice (vendor bill)",
+              onSelect: (rows) => rows[0] && void navigate({ to: "/bills", search: { id: undefined, poId: rows[0].id, isNew: false } }),
+            },
+            {
+              label: "Create return item",
+              separatorBefore: true,
+              disabled: (r) => r.status !== "received" && r.status !== "partially_received",
+              tooltip: (r) => (r.status !== "received" && r.status !== "partially_received" ? "Nothing has been received on this PO yet" : undefined),
+              onSelect: (rows) => rows[0] && void navigate({ to: "/returns-to-vendors/new", search: { fromPO: rows[0].id } }),
+            },
+            { label: "Use as template", separatorBefore: true, onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false } }) },
+            { label: "Delete", onSelect: (rows) => void batchDelete(rows) },
+            {
+              label: (r: any) => (r.archived ? "Unarchive" : "Archive"),
+              onSelect: (rows) => rows[0] && void batchUpdate(rows, { archived: !(rows[0] as any).archived }, (rows[0] as any).archived ? "unarchive" : "archive"),
+            },
+            {
+              label: (r: any) => (r.closed || r.status === "closed" ? "Open" : "Close"),
+              onSelect: (rows) => rows[0] && void batchUpdate(rows, { closed: !(rows[0] as any).closed, status: (rows[0] as any).closed ? "open" : "closed" }, (rows[0] as any).closed ? "open" : "close"),
+            },
+            { label: "Mark as confirmed", onSelect: (rows) => void batchUpdate(rows, { vendor_confirmed: true }, "confirm") },
+            {
+              label: "Show transaction history",
+              separatorBefore: true,
+              onSelect: (rows) => rows[0] && setHistoryTarget({ id: rows[0].id, ref: rows[0].ref_no }),
+            },
+          ]}
+          batchActions={[
+            { label: "PDF", onSelect: (rows) => setPdfIds(rows.map((r) => r.id)) },
             { label: "Approve", onSelect: (rows) => void batchApprove(rows) },
             { label: "Archive", onSelect: (rows) => void batchUpdate(rows, { archived: true }, "archive") },
             { label: "Unarchive", onSelect: (rows) => void batchUpdate(rows, { archived: false }, "unarchive") },
             { label: "Open", onSelect: (rows) => void batchUpdate(rows, { closed: false, status: "open" }, "open") },
             { label: "Close", onSelect: (rows) => void batchUpdate(rows, { closed: true, status: "closed" }, "close") },
             { label: "Mark as confirmed", onSelect: (rows) => void batchUpdate(rows, { vendor_confirmed: true }, "confirm") },
-            { label: "Mark as unconfirmed", onSelect: (rows) => void batchUpdate(rows, { vendor_confirmed: false }, "unconfirm") },
-            { label: "Add to sync", onSelect: (rows) => void batchUpdate(rows, { qb_sync_status: "unsent" }, "add_to_sync") },
             { label: "Delete", onSelect: (rows) => void batchDelete(rows) },
           ]}
           {...(canWrite ? { onAdd: () => void navigate({ search: { id: undefined, isNew: true } }) } : {})}
         />
       )}
+      <CreatePdfDialog
+        open={!!pdfIds}
+        onOpenChange={(o) => !o && setPdfIds(null)}
+        docType="purchase_order"
+        txnIds={pdfIds ?? []}
+      />
+      <TransactionHistorySheet
+        txnId={historyTarget?.id ?? null}
+        refNo={historyTarget?.ref}
+        onClose={() => setHistoryTarget(null)}
+      />
     </div>
   );
 }
@@ -231,6 +285,8 @@ function PurchaseOrderForm({
   const { companyId, canWrite } = useCompany();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [pdfIds, setPdfIds] = useState<string[] | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ id: string; ref: string } | null>(null);
 
   const [vendorId, setVendorId] = useState("");
   const [vendorName, setVendorName] = useState("");

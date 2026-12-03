@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
@@ -19,6 +20,8 @@ import {
 } from "@/components/TransactionForm";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { VendorSelect, type VendorOption } from "@/components/EntitySelects";
+import { CreatePdfDialog } from "@/components/CreatePdfDialog";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,7 +34,10 @@ interface PurchaseOrderFormProps {
 
 export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormProps) {
   const { company, companyId } = useCompany();
+  const navigate = useNavigate();
   const qc = useQueryClient();
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [txnDate, setTxnDate] = useState(todayISO());
   const [refNo, setRefNo] = useState("Assigned upon save");
@@ -239,13 +245,46 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
   };
 
   return (
+    <>
     <TransactionForm
-      title="Purchase order"
+      title={poId && refNo !== "Assigned upon save" ? `Purchase order | ${refNo}` : "Purchase order"}
       mode="purchase_order"
       dirty={dirty}
       saving={saving}
       onClose={onClose}
       onSave={handleSave}
+      onPrint={poId ? () => setPdfOpen(true) : undefined}
+      moreActions={
+        poId
+          ? [
+              { label: "Create PDF", onClick: () => setPdfOpen(true) },
+              {
+                label: "Email",
+                onClick: async () => {
+                  if (!companyId) return;
+                  await writeAuditLog(companyId, "emailed", "purchase_order", poId, { ref_no: refNo });
+                  toast.success(`Email prepared for ${refNo}`);
+                },
+              },
+              {
+                label: "Create invoice (vendor bill)",
+                separatorBefore: true,
+                onClick: () => void navigate({ to: "/bills", search: { id: undefined, poId, isNew: false } }),
+              },
+              {
+                label: "Create return item",
+                separatorBefore: true,
+                disabled: !lines.some((l) => (l.qty_received ?? 0) > 0),
+                onClick: () => void navigate({ to: "/returns-to-vendors/new", search: { fromPO: poId } }),
+              },
+              {
+                label: "Show transaction history",
+                separatorBefore: true,
+                onClick: () => setHistoryOpen(true),
+              },
+            ]
+          : undefined
+      }
       billingLabel="Vendor address"
       billingAddress={vendorAddress}
       onBillingAddressChange={(v) => {
@@ -411,5 +450,12 @@ export function PurchaseOrderForm({ poId, onClose, onSaved }: PurchaseOrderFormP
         </div>
       }
     />
+    {poId && (
+      <>
+        <CreatePdfDialog open={pdfOpen} onOpenChange={setPdfOpen} docType="purchase_order" txnIds={[poId]} />
+        <TransactionHistorySheet txnId={historyOpen ? poId : null} refNo={refNo} onClose={() => setHistoryOpen(false)} />
+      </>
+    )}
+    </>
   );
 }

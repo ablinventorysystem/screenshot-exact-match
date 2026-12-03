@@ -1,13 +1,18 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Printer } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronDown, FileText, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { useCompany } from "@/lib/company";
 import { fmtDate, labelize, num, peso, todayISO } from "@/lib/format";
+import { writeAuditLog } from "@/lib/txn-lookups";
 import { PageHeader } from "@/components/PageHeader";
-import { DataTable, type Column, type FetchArgs } from "@/components/DataTable";
+import { DataTable, type Action, type Column, type FetchArgs } from "@/components/DataTable";
+import { CreatePdfDialog } from "@/components/CreatePdfDialog";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,9 +46,12 @@ export function SalesDocList({
   printable?: boolean;
 }) {
   const { companyId, canWrite } = useCompany();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [pdfIds, setPdfIds] = useState<string[] | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ id: string; ref: string } | null>(null);
 
   const fetchPage = async (a: FetchArgs) => {
     let q = supabase
@@ -86,6 +94,65 @@ export function SalesDocList({
     { key: "notes", header: "Notes", cell: (r) => r.notes ?? "—", csv: (r) => r.notes ?? "" },
   ];
 
+  const rowActions: Action<DocRow>[] = [
+    { label: "Quick view", onSelect: (rows) => rows[0] && setSelectedId(rows[0].id) },
+    { label: "Create PDF", onSelect: (rows) => rows[0] && setPdfIds([rows[0].id]) },
+    {
+      label: "Email",
+      onSelect: async (rows) => {
+        if (!rows[0] || !companyId) return;
+        await writeAuditLog(companyId, "emailed", type, rows[0].id, { ref_no: rows[0].ref_no });
+        toast.success(`Email prepared for ${rows[0].ref_no}`);
+      },
+    },
+    ...(type === "sales_receipt"
+      ? [
+          {
+            label: "Create return item",
+            separatorBefore: true,
+            disabled: (r: DocRow) => r.voided,
+            tooltip: (r: DocRow) => (r.voided ? "Cannot create return from a voided receipt" : undefined),
+            onSelect: (rows: DocRow[]) =>
+              rows[0] && void navigate({ to: "/returns/new", search: { fromInvoice: undefined, fromSalesReceipt: rows[0].id } }),
+          } as Action<DocRow>,
+        ]
+      : []),
+    {
+      label: "Use as template",
+      separatorBefore: true,
+      onSelect: () => setCreateOpen(true),
+    },
+    {
+      label: "Void",
+      disabled: (r) => r.voided,
+      tooltip: (r) => (r.voided ? "Document is already voided" : undefined),
+      onSelect: async (rows) => {
+        if (!rows[0] || !canWrite || !companyId) return;
+        const reason = window.prompt("Reason for voiding:");
+        if (!reason?.trim()) return;
+        const { error } = await supabase.rpc("void_transaction", { _id: rows[0].id, _reason: reason.trim() });
+        if (error) return void toast.error(error.message);
+        await writeAuditLog(companyId, "voided", type, rows[0].id, { reason: reason.trim() });
+        toast.success(`${rows[0].ref_no} voided`);
+        qc.invalidateQueries({ queryKey: [type, companyId] });
+      },
+    },
+    {
+      label: "Archive",
+      onSelect: async (rows) => {
+        if (!rows[0] || !canWrite) return;
+        await supabase.from("transactions").update({ archived: true }).eq("id", rows[0].id);
+        toast.success(`${rows[0].ref_no} archived`);
+        qc.invalidateQueries({ queryKey: [type, companyId] });
+      },
+    },
+    {
+      label: "Show transaction history",
+      separatorBefore: true,
+      onSelect: (rows) => rows[0] && setHistoryTarget({ id: rows[0].id, ref: rows[0].ref_no }),
+    },
+  ];
+
   return (
     <div className="p-6">
       <PageHeader title={title} subtitle={subtitle} />
@@ -96,17 +163,44 @@ export function SalesDocList({
           columns={columns}
           fetchPage={fetchPage}
           defaultSort={{ key: "date", dir: "desc" }}
-          rowActions={[{ label: "View details", onSelect: (rows) => rows[0] && setSelectedId(rows[0].id) }]}
+          rowActions={rowActions}
+          batchActions={[
+            { label: "PDF", onSelect: (rows) => setPdfIds(rows.map((r) => r.id)) },
+            {
+              label: "Archive",
+              onSelect: async (rows) => {
+                if (!canWrite) return;
+                await supabase.from("transactions").update({ archived: true }).in("id", rows.map((r) => r.id));
+                toast.success(`${rows.length} archived`);
+              },
+            },
+          ]}
           {...(canWrite ? { onAdd: () => setCreateOpen(true) } : {})}
         />
       )}
       {selectedId && (
         <DocDetailDialog
           txnId={selectedId}
+          docType={type}
           printable={printable}
+          onCreatePdf={() => setPdfIds([selectedId])}
+          onShowHistory={(ref) => setHistoryTarget({ id: selectedId, ref })}
           onClose={() => setSelectedId(null)}
         />
       )}
+      {type === "sales_receipt" && (
+        <CreatePdfDialog
+          open={!!pdfIds}
+          onOpenChange={(o) => !o && setPdfIds(null)}
+          docType="sales_receipt"
+          txnIds={pdfIds ?? []}
+        />
+      )}
+      <TransactionHistorySheet
+        txnId={historyTarget?.id ?? null}
+        refNo={historyTarget?.ref}
+        onClose={() => setHistoryTarget(null)}
+      />
       <QuickCreateDocDrawer
         type={type}
         title={`New ${title.slice(0, -1)}`}
@@ -118,7 +212,22 @@ export function SalesDocList({
   );
 }
 
-function DocDetailDialog({ txnId, printable, onClose }: { txnId: string; printable?: boolean | undefined; onClose: () => void }) {
+function DocDetailDialog({
+  txnId,
+  docType,
+  printable,
+  onCreatePdf,
+  onShowHistory,
+  onClose,
+}: {
+  txnId: string;
+  docType: TxnType;
+  printable?: boolean | undefined;
+  onCreatePdf: () => void;
+  onShowHistory: (ref: string) => void;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
   const q = useQuery({
     queryKey: ["doc_detail", txnId],
     queryFn: async () => {
@@ -141,14 +250,49 @@ function DocDetailDialog({ txnId, printable, onClose }: { txnId: string; printab
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl rounded-lg">
         <DialogHeader>
-          <DialogTitle className="flex items-center justify-between">
+          <DialogTitle className="flex items-center justify-between gap-2">
             <span>{q.data?.txn.ref_no ?? "Document"}</span>
-            {printable && (
-              <Button size="sm" variant="outline" onClick={() => window.print()}>
-                <Printer className="mr-1.5 h-4 w-4" />
-                Print
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {printable && (
+                <>
+                  <Button size="sm" variant="outline" onClick={onCreatePdf} className="rounded-[6px]">
+                    <FileText className="mr-1.5 h-4 w-4" />
+                    Create PDF
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => window.print()} className="rounded-[6px]">
+                    <Printer className="mr-1.5 h-4 w-4" />
+                    Print
+                  </Button>
+                </>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" className="rounded-[6px]">
+                    More <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {docType === "sales_receipt" && (
+                    <>
+                      <DropdownMenuItem onClick={onCreatePdf}>Create PDF</DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={q.data?.txn.voided}
+                        onClick={() => {
+                          onClose();
+                          void navigate({ to: "/returns/new", search: { fromInvoice: undefined, fromSalesReceipt: txnId } });
+                        }}
+                      >
+                        Create return item
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem onClick={() => onShowHistory(q.data?.txn.ref_no ?? "")}>
+                    Show transaction history
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </DialogTitle>
         </DialogHeader>
         {q.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}

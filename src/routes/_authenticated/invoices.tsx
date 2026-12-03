@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, Download, FileSpreadsheet, FileText, Plus, Printer } from "lucide-react";
+import { ArrowLeft, Ban, ChevronDown, Download, FileSpreadsheet, FileText, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
 import { fmtDate, labelize, num, peso } from "@/lib/format";
+import { writeAuditLog } from "@/lib/txn-lookups";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable, type Column, type FetchArgs } from "@/components/DataTable";
 import { InvoiceForm } from "@/components/InvoiceForm";
+import { CreatePdfDialog } from "@/components/CreatePdfDialog";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { downloadBirPdf, type BirInvoicePdfData } from "@/components/BirInvoicePdf";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +31,7 @@ interface InvRow {
   party_name: string | null;
   status: string;
   voided: boolean;
+  archived: boolean;
   qb_sync_status: string;
   total: number;
   amount_due: number;
@@ -50,8 +55,11 @@ export const Route = createFileRoute("/_authenticated/invoices")({
 function InvoicesPage() {
   const { id: selectedId, isNew, fromSo } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { companyId } = useCompany();
+  const { companyId, canWrite } = useCompany();
+  const qc = useQueryClient();
   const [reportsOpen, setReportsOpen] = useState(false);
+  const [pdfIds, setPdfIds] = useState<string[] | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ id: string; ref: string } | null>(null);
 
   if (isNew || fromSo) {
     return (
@@ -75,7 +83,7 @@ function InvoicesPage() {
   const fetchPage = async (a: FetchArgs) => {
     let q = supabase
       .from("transactions")
-      .select("id, ref_no, bir_series_no, txn_date, due_date, party_name, status, voided, qb_sync_status, total, amount_due", { count: "exact" })
+      .select("id, ref_no, bir_series_no, txn_date, due_date, party_name, status, voided, archived, qb_sync_status, total, amount_due", { count: "exact" })
       .eq("company_id", companyId)
       .eq("type", "invoice");
 
@@ -165,23 +173,97 @@ function InvoicesPage() {
             { value: "voided", label: "Voided" },
           ]}
           rowActions={[
-            { label: "Open / BIR Print", onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false, fromSo: undefined } }) },
+            { label: "Quick view", onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false, fromSo: undefined } }) },
+            { label: "Create PDF", onSelect: (rows) => rows[0] && setPdfIds([rows[0].id]) },
+            {
+              label: "Email",
+              onSelect: async (rows) => {
+                if (!rows[0] || !companyId) return;
+                await writeAuditLog(companyId, "emailed", "invoice", rows[0].id, { ref_no: rows[0].ref_no });
+                toast.success(`Email prepared for ${rows[0].ref_no}`);
+              },
+            },
+            {
+              label: "Create return item",
+              separatorBefore: true,
+              disabled: (r) => r.voided,
+              tooltip: (r) => (r.voided ? "Cannot create return from a voided invoice" : undefined),
+              onSelect: (rows) => rows[0] && void navigate({ to: "/returns/new", search: { fromInvoice: rows[0].id, fromSalesReceipt: undefined } }),
+            },
+            {
+              label: "Use as template",
+              separatorBefore: true,
+              onSelect: (rows) => rows[0] && void navigate({ search: { id: undefined, isNew: true, fromSo: rows[0].id } }),
+            },
+            {
+              label: "Void",
+              disabled: (r) => r.voided,
+              tooltip: (r) => (r.voided ? "Invoice is already voided" : undefined),
+              onSelect: (rows) => rows[0] && void navigate({ search: { id: rows[0].id, isNew: false, fromSo: undefined } }),
+            },
+            {
+              label: (r) => (r.archived ? "Unarchive" : "Archive"),
+              onSelect: async (rows) => {
+                if (!rows[0] || !canWrite) return;
+                await supabase.from("transactions").update({ archived: !rows[0].archived }).eq("id", rows[0].id);
+                toast.success(rows[0].archived ? "Invoice unarchived" : "Invoice archived");
+                qc.invalidateQueries({ queryKey: ["invoices", companyId] });
+              },
+            },
+            {
+              label: "Show transaction history",
+              separatorBefore: true,
+              onSelect: (rows) => rows[0] && setHistoryTarget({ id: rows[0].id, ref: rows[0].ref_no }),
+            },
+          ]}
+          batchActions={[
+            { label: "PDF", onSelect: (rows) => setPdfIds(rows.map((r) => r.id)) },
+            {
+              label: "Archive",
+              onSelect: async (rows) => {
+                if (!canWrite) return;
+                await supabase.from("transactions").update({ archived: true }).in("id", rows.map((r) => r.id));
+                toast.success(`${rows.length} invoice(s) archived`);
+              },
+            },
+            {
+              label: "Unarchive",
+              onSelect: async (rows) => {
+                if (!canWrite) return;
+                await supabase.from("transactions").update({ archived: false }).in("id", rows.map((r) => r.id));
+                toast.success(`${rows.length} invoice(s) unarchived`);
+              },
+            },
           ]}
         />
       )}
       <InvoiceReportsDialog open={reportsOpen} onOpenChange={setReportsOpen} />
+      <CreatePdfDialog
+        open={!!pdfIds}
+        onOpenChange={(o) => !o && setPdfIds(null)}
+        docType="invoice"
+        txnIds={pdfIds ?? []}
+      />
+      <TransactionHistorySheet
+        txnId={historyTarget?.id ?? null}
+        refNo={historyTarget?.ref}
+        onClose={() => setHistoryTarget(null)}
+      />
     </div>
   );
 }
 
 function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: () => void }) {
   const { company, companyId, canWrite } = useCompany();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [paperSize, setPaperSize] = useState<"A4" | "LETTER">("A4");
   const [docTitle, setDocTitle] = useState<"SALES INVOICE" | "SERVICE INVOICE">("SALES INVOICE");
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [voidBusy, setVoidBusy] = useState(false);
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const invQ = useQuery({
     queryKey: ["invoice_detail", invoiceId],
@@ -303,14 +385,57 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
             <option value="A4">A4</option>
             <option value="LETTER">Half-Letter</option>
           </select>
-          <Button variant="outline" size="sm" onClick={() => void downloadBirPdf(company, pdfPayload, paperSize)}>
+          <Button variant="outline" size="sm" onClick={() => setPdfOpen(true)} className="rounded-[6px]">
             <FileText className="mr-1.5 h-4 w-4" />
-            Download PDF
+            Create PDF
           </Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Button variant="outline" size="sm" onClick={() => void downloadBirPdf(company, pdfPayload, paperSize)}>
             <Printer className="mr-1.5 h-4 w-4" />
-            Print
+            BIR Print
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="rounded-[6px]">
+                More <ChevronDown className="ml-1 h-3.5 w-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem onClick={() => setPdfOpen(true)}>Create PDF</DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={async () => {
+                  if (!companyId) return;
+                  await writeAuditLog(companyId, "emailed", "invoice", invoiceId, { ref_no: txn.ref_no });
+                  toast.success(`Email prepared for ${txn.ref_no}`);
+                }}
+              >
+                Email
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={txn.voided}
+                onClick={() => void navigate({ to: "/returns/new", search: { fromInvoice: invoiceId, fromSalesReceipt: undefined } })}
+              >
+                Create return item
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {canWrite && !txn.voided && (
+                <DropdownMenuItem className="text-destructive" onClick={() => setVoidOpen(true)}>
+                  Void
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                onClick={async () => {
+                  await supabase.from("transactions").update({ archived: !txn.archived }).eq("id", invoiceId);
+                  toast.success(txn.archived ? "Invoice unarchived" : "Invoice archived");
+                  void invQ.refetch();
+                }}
+              >
+                {txn.archived ? "Unarchive" : "Archive"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setHistoryOpen(true)}>Show transaction history</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {canWrite && !txn.voided && (
             <Button variant="destructive" size="sm" onClick={() => setVoidOpen(true)}>
               <Ban className="mr-1.5 h-4 w-4" />
@@ -319,6 +444,9 @@ function InvoiceDetailView({ invoiceId, onBack }: { invoiceId: string; onBack: (
           )}
         </div>
       </div>
+
+      <CreatePdfDialog open={pdfOpen} onOpenChange={setPdfOpen} docType="invoice" txnIds={[invoiceId]} />
+      <TransactionHistorySheet txnId={historyOpen ? invoiceId : null} refNo={txn.ref_no} onClose={() => setHistoryOpen(false)} />
 
       {/* Printable BIR Invoice Sheet */}
       <div className={`relative mx-auto rounded-lg border bg-surface p-8 text-sm ${paperSize === "LETTER" ? "max-w-2xl" : "max-w-4xl"}`}>

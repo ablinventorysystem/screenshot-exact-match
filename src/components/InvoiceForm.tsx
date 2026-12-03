@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
@@ -20,6 +20,8 @@ import {
 } from "@/components/TransactionForm";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { CustomerSelect, type CustomerOption } from "@/components/EntitySelects";
+import { CreatePdfDialog } from "@/components/CreatePdfDialog";
+import { TransactionHistorySheet } from "@/components/TransactionHistorySheet";
 import { downloadBirPdf } from "@/components/BirInvoicePdf";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -57,7 +59,10 @@ function addDays(isoDate: string, days: number): string {
 
 export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFormProps) {
   const { company, companyId } = useCompany();
+  const navigate = useNavigate();
   const qc = useQueryClient();
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [txnDate, setTxnDate] = useState(todayISO());
   const [refNo, setRefNo] = useState("Assigned upon save");
@@ -579,7 +584,34 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         locationId={locationId || undefined}
         onClose={onClose}
         onSave={handleSave}
-        onPrint={handlePrint}
+        onPrint={invoiceId ? () => setPdfOpen(true) : handlePrint}
+        moreActions={
+          invoiceId
+            ? [
+                { label: "Create PDF", onClick: () => setPdfOpen(true) },
+                {
+                  label: "Email",
+                  onClick: async () => {
+                    if (!companyId) return;
+                    await writeAuditLog(companyId, "emailed", "invoice", invoiceId, { ref_no: refNo });
+                    toast.success(`Email prepared for ${refNo}`);
+                  },
+                },
+                {
+                  label: "Create return item",
+                  separatorBefore: true,
+                  disabled: voided,
+                  onClick: () =>
+                    void navigate({ to: "/returns/new", search: { fromInvoice: invoiceId, fromSalesReceipt: undefined } }),
+                },
+                {
+                  label: "Show transaction history",
+                  separatorBefore: true,
+                  onClick: () => setHistoryOpen(true),
+                },
+              ]
+            : undefined
+        }
         headerActions={
           parentSoId ? (
             <Link
@@ -948,6 +980,13 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
           </div>
         </DialogContent>
       </Dialog>
+
+      {invoiceId && (
+        <>
+          <CreatePdfDialog open={pdfOpen} onOpenChange={setPdfOpen} docType="invoice" txnIds={[invoiceId]} />
+          <TransactionHistorySheet txnId={historyOpen ? invoiceId : null} refNo={refNo} onClose={() => setHistoryOpen(false)} />
+        </>
+      )}
     </>
   );
 }
