@@ -1,52 +1,62 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
-import { peso, todayISO } from "@/lib/format";
+import { fmtDate, peso, todayISO } from "@/lib/format";
 import { adjustInventoryLevel, roundQty } from "@/lib/inventory";
-import { computeTax, type TaxKind } from "@/lib/ph-tax";
+import { round2 } from "@/lib/ph-tax";
+import {
+  computeCreditHandlingPreview,
+  computeReturnTotals,
+  validateReturnLineQty,
+  type CreditHandlingMode,
+  type ReturnReason,
+} from "@/lib/returns";
 import { fetchTxnLookups, nextDocRef, writeAuditLog } from "@/lib/txn-lookups";
+import { CustomerSelect, type CustomerOption } from "@/components/EntitySelects";
 import { FloatingField } from "@/components/TransactionForm";
-import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
-interface ReturnSourceLine {
-  id: string;
+interface ReturnLine {
+  key: string;
+  source_txn_id: string | null;
+  source_ref_no: string;
+  source_line_id: string | null;
+  source_line_no: number | null;
   item_id: string;
   sku: string;
   name: string;
   description: string;
   uom: string;
-  tracking: string;
-  qty_sold: number;
-  qty_returned: number;
-  max_returnable: number;
+  invoiced_qty: number | null;
+  returned_before: number;
   return_qty: number;
-  rate: number;
-  tax_code_id: string;
-  tax_kind: TaxKind;
-  tax_rate: number;
-  lot_id: string;
-  serial_id: string;
+  unit_price: number;
+  item_cost: number;
+  tax_code: string;
+  restock: boolean;
+  reason: ReturnReason;
+  rma_ref: string;
 }
 
-const REASONS = [
-  { id: "Damaged / Defective", name: "Damaged / Defective" },
-  { id: "Wrong item shipped", name: "Wrong item shipped" },
-  { id: "Customer changed mind", name: "Customer changed mind" },
-  { id: "Expired / Short-dated", name: "Expired / Short-dated" },
-  { id: "Other", name: "Other" },
+const REASONS: ReturnReason[] = [
+  "Defective",
+  "Wrong item",
+  "Damaged in transit",
+  "Customer changed mind",
+  "Over-shipped",
+  "Other",
 ];
 
-const REFUND_METHODS = [
-  { id: "credit_memo", name: "Credit memo (reduce invoice balance)" },
-  { id: "refund", name: "Refund" },
-];
+const PAYMENT_METHODS = ["Cash", "Cheque", "Bank transfer", "GCash", "Credit card", "Other"] as const;
+const DEPOSIT_ACCOUNTS = ["Undeposited Funds", "Cash on Hand", "BDO Checking", "BPI Savings"] as const;
 
 export function CustomerReturnForm({
   fromInvoiceId,
@@ -60,24 +70,26 @@ export function CustomerReturnForm({
   onSaved: (id: string) => void;
 }) {
   const sourceId = fromInvoiceId || fromSalesReceiptId || "";
-  const { company, companyId } = useCompany();
+  const { company, companyId, canWrite } = useCompany();
   const qc = useQueryClient();
 
   const [txnDate, setTxnDate] = useState(todayISO());
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
-  const [billTo, setBillTo] = useState("");
   const [locationId, setLocationId] = useState("");
-  const [sourceRef, setSourceRef] = useState("");
-  const [sourceTotal, setSourceTotal] = useState(0);
-  const [sourceEwt, setSourceEwt] = useState(0);
-  const [sourceAmountDue, setSourceAmountDue] = useState(0);
+  const [restockLocationId, setRestockLocationId] = useState("");
+  const [customerNotes, setCustomerNotes] = useState("");
+  const [comment, setComment] = useState("");
 
-  const [reason, setReason] = useState("Damaged / Defective");
-  const [note, setNote] = useState("");
-  const [restock, setRestock] = useState(true);
-  const [refundMethod, setRefundMethod] = useState<"credit_memo" | "refund">("credit_memo");
-  const [lines, setLines] = useState<ReturnSourceLine[]>([]);
+  const [selectedInvoiceToAdd, setSelectedInvoiceToAdd] = useState("");
+  const [linkedInvoices, setLinkedInvoices] = useState<
+    { id: string; ref_no: string; due_date: string | null; txn_date: string; balance: number; wht1_rate: number; wht2_rate: number }[]
+  >([]);
+  const [lines, setLines] = useState<ReturnLine[]>([]);
+
+  const [creditHandling, setCreditHandling] = useState<CreditHandlingMode>("apply_to_invoice");
+  const [refundMethod, setRefundMethod] = useState("Cash");
+  const [refundAccount, setRefundAccount] = useState("Cash on Hand");
   const [saving, setSaving] = useState(false);
 
   const { data: lookups } = useQuery({
@@ -86,371 +98,667 @@ export function CustomerReturnForm({
     queryFn: () => fetchTxnLookups(companyId!),
   });
 
+  // Default location
   useEffect(() => {
-    if (!sourceId || !companyId) return;
-    (async () => {
-      const { data: txn } = await supabase.from("transactions").select("*").eq("id", sourceId).maybeSingle();
-      if (!txn) return;
-      const t = txn as Record<string, any>;
-      setSourceRef(t["ref_no"] ?? "");
+    if (!lookups || locationId) return;
+    const matina = lookups.locations.find((l) => l.name.toLowerCase().includes("matina")) ?? lookups.locations[0];
+    if (matina) {
+      setLocationId(matina.id);
+      setRestockLocationId(matina.id);
+    }
+  }, [lookups, locationId]);
+
+  // Customer's non-voided invoices for "Add invoice" dropdown
+  const customerInvoicesQ = useQuery({
+    queryKey: ["return-customer-invoices", companyId, customerId],
+    enabled: !!companyId && !!customerId,
+    queryFn: async () => {
+      const { data, error } = await (supabase
+        .from("transactions")
+        .select("id, ref_no, txn_date, due_date, total, amount_due, balance, wht1_rate, wht2_rate, status")
+        .eq("company_id", companyId)
+        .eq("party_id", customerId)
+        .eq("voided", false)
+        .in("type", ["invoice", "sales_receipt"])
+        .order("txn_date", { ascending: false })
+        .limit(100) as any);
+      if (error) throw error;
+      return (data ?? []) as any[];
+    },
+  });
+
+  const customerBalanceBefore = useMemo(() => {
+    return round2(
+      (customerInvoicesQ.data ?? []).reduce((s: number, inv: any) => {
+        const rawBal = Number(inv.balance ?? 0);
+        const eff = inv.status === "open" && rawBal === 0 ? Number(inv.amount_due ?? inv.total ?? 0) : rawBal;
+        return s + eff;
+      }, 0),
+    );
+  }, [customerInvoicesQ.data]);
+
+  const loadInvoiceIntoForm = async (invId: string) => {
+    if (!invId) return;
+    const { data: txn } = await supabase.from("transactions").select("*").eq("id", invId).maybeSingle();
+    if (!txn) return;
+    const t = txn as Record<string, any>;
+    if (!customerId) {
       setCustomerId(t["party_id"] ?? "");
       setCustomerName(t["party_name"] ?? "");
-      setBillTo(t["billing_address"] ?? t["bill_to"] ?? "");
-      setLocationId(t["location_id"] ?? "");
-      setSourceTotal(Number(t["total"] ?? 0));
-      setSourceEwt(Number(t["ewt_amount"] ?? 0));
-      setSourceAmountDue(Number(t["amount_due"] ?? t["total"] ?? 0));
+    }
+    if (t["location_id"] && !locationId) {
+      setLocationId(t["location_id"]);
+      setRestockLocationId(t["location_id"]);
+    }
 
-      const { data: dbLines } = await supabase
-        .from("transaction_lines")
-        .select("*, item:items(sku, name, uom, tracking), tax:tax_codes(kind, rate)")
-        .eq("transaction_id", sourceId)
-        .order("line_no");
+    const rawBal = Number(t["balance"] ?? 0);
+    const effBal =
+      t["status"] === "open" && rawBal === 0
+        ? Number(t["amount_due"] ?? t["total"] ?? 0)
+        : rawBal;
 
-      const mapped: ReturnSourceLine[] = ((dbLines ?? []) as any[]).map((l) => {
-        const it = l.item as { sku?: string; name?: string; uom?: string; tracking?: string } | null;
-        const tc = l.tax as { kind?: TaxKind; rate?: number } | null;
-        const sold = Number(l.qty ?? 0);
-        const returned = Number(l.qty_returned ?? 0);
-        const maxRet = Math.max(0, roundQty(sold - returned, 4));
-        const inferredKind: TaxKind =
-          tc?.kind ??
-          (l.tax_code === "0% Z" ? "zero_rated" : l.tax_code === "EX" ? "exempt" : "vat");
-        const inferredRate = tc?.rate ?? (inferredKind === "vat" ? 12 : 0);
-        return {
-          id: l.id,
-          item_id: l.item_id ?? "",
-          sku: it?.sku ?? "",
-          name: it?.name ?? l.description ?? "",
-          description: l.description ?? it?.name ?? "",
-          uom: l.uom ?? it?.uom ?? "pcs",
-          tracking: it?.tracking ?? "none",
-          qty_sold: sold,
-          qty_returned: returned,
-          max_returnable: maxRet,
-          return_qty: 0,
-          rate: Number(l.rate ?? 0),
-          tax_code_id: l.tax_code_id ?? "",
-          tax_kind: inferredKind,
-          tax_rate: Number(inferredRate),
-          lot_id: l.lot_id ?? "",
-          serial_id: l.serial_id ?? "",
-        };
-      });
-      setLines(mapped);
-    })();
+    setLinkedInvoices((prev) => {
+      if (prev.some((p) => p.id === invId)) return prev;
+      return [
+        ...prev,
+        {
+          id: invId,
+          ref_no: t["ref_no"] ?? "",
+          due_date: t["due_date"] ?? null,
+          txn_date: t["txn_date"] ?? todayISO(),
+          balance: effBal,
+          wht1_rate: Number(t["wht1_rate"] ?? 0),
+          wht2_rate: Number(t["wht2_rate"] ?? 0),
+        },
+      ];
+    });
+
+    const { data: dbLines } = await supabase
+      .from("transaction_lines")
+      .select("*, item:items(sku, name, uom, cost)")
+      .eq("transaction_id", invId)
+      .order("line_no");
+
+    const newLines: ReturnLine[] = ((dbLines ?? []) as any[]).map((l, idx) => {
+      const it = l.item as { sku?: string; name?: string; uom?: string; cost?: number } | null;
+      return {
+        key: `${invId}-${l.id}-${idx}`,
+        source_txn_id: invId,
+        source_ref_no: t["ref_no"] ?? "",
+        source_line_id: l.id,
+        source_line_no: Number(l.line_no ?? idx + 1),
+        item_id: l.item_id ?? "",
+        sku: it?.sku ?? "",
+        name: it?.name ?? "",
+        description: l.description ?? it?.name ?? "",
+        uom: l.uom ?? it?.uom ?? "pc",
+        invoiced_qty: Number(l.qty ?? 0),
+        returned_before: Number(l.qty_returned ?? 0),
+        return_qty: 0,
+        unit_price: Number(l.rate ?? 0),
+        item_cost: Number(it?.cost ?? 0),
+        tax_code: l.tax_code ?? "12% S",
+        restock: true,
+        reason: "Defective",
+        rma_ref: "",
+      };
+    });
+
+    setLines((prev) => [...prev, ...newLines]);
+    setSelectedInvoiceToAdd("");
+  };
+
+  useEffect(() => {
+    if (sourceId && companyId) {
+      void loadInvoiceIntoForm(sourceId);
+    }
   }, [sourceId, companyId]);
 
-  const trackedItemIds = useMemo(
-    () => Array.from(new Set(lines.filter((l) => l.item_id && l.tracking !== "none").map((l) => l.item_id))),
-    [lines],
+  const wht1Rate = linkedInvoices[0]?.wht1_rate ?? 0;
+  const wht2Rate = linkedInvoices[0]?.wht2_rate ?? 0;
+  const vatRate = Number((company as any)?.default_vat_rate ?? 12);
+
+  const totals = useMemo(
+    () =>
+      computeReturnTotals(
+        lines.map((l) => ({ return_qty: l.return_qty, unit_price: l.unit_price })),
+        { vatRatePercent: vatRate, wht1Rate, wht2Rate },
+      ),
+    [lines, vatRate, wht1Rate, wht2Rate],
   );
-  const lotsQ = useQuery({
-    queryKey: ["ret-lots", companyId, trackedItemIds],
-    enabled: !!companyId && trackedItemIds.length > 0,
-    queryFn: async () => {
-      const { data } = await supabase.from("item_lots").select("id, item_id, lot_no").eq("company_id", companyId!).in("item_id", trackedItemIds);
-      return (data ?? []) as { id: string; item_id: string; lot_no: string }[];
-    },
-  });
-  const serialsQ = useQuery({
-    queryKey: ["ret-serials", companyId, trackedItemIds],
-    enabled: !!companyId && trackedItemIds.length > 0,
-    queryFn: async () => {
-      const { data } = await supabase.from("item_serials").select("id, item_id, serial_no").eq("company_id", companyId!).in("item_id", trackedItemIds);
-      return (data ?? []) as { id: string; item_id: string; serial_no: string }[];
-    },
-  });
 
-  const taxResult = useMemo(() => {
-    const active = lines.filter((l) => l.return_qty > 0);
-    return computeTax(
-      active.map((l) => ({
-        qty: l.return_qty,
-        rate: l.rate,
-        kind: l.tax_kind,
-        taxRate: l.tax_rate,
-      })),
-      {
-        priceMode: "exclusive",
-        vatRegistered: company?.vat_registered ?? true,
-        percentageTaxRate: Number(company?.percentage_tax_rate ?? 3),
-        discountType: "none",
-        discountRate: 0,
-        ewtRate: 0,
-      },
-    );
-  }, [lines, company?.vat_registered, company?.percentage_tax_rate]);
+  const preview = useMemo(
+    () =>
+      computeCreditHandlingPreview({
+        customerBalanceBefore,
+        linkedInvoices,
+        totalCreditToCustomer: totals.totalCreditToCustomer,
+        mode: creditHandling,
+      }),
+    [customerBalanceBefore, linkedInvoices, totals.totalCreditToCustomer, creditHandling],
+  );
 
-  const proportionalEwt = useMemo(() => {
-    if (sourceTotal <= 0 || sourceEwt <= 0) return 0;
-    return Math.round(((taxResult.totalAmountDue / sourceTotal) * sourceEwt + Number.EPSILON) * 100) / 100;
-  }, [taxResult.totalAmountDue, sourceTotal, sourceEwt]);
-
-  const handleSave = async () => {
-    if (!companyId || !sourceId) return;
-    const active = lines.filter((l) => l.return_qty > 0);
-    if (active.length === 0) return void toast.error("Enter return quantity on at least one line");
-    for (const l of active) {
-      if (l.return_qty > l.max_returnable) {
-        return void toast.error(`Return qty exceeds remaining (${l.max_returnable}) for ${l.description}`);
-      }
+  const lineErrors = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const l of lines) {
+      const err = validateReturnLineQty(l.return_qty, l.invoiced_qty, l.returned_before);
+      if (err) map[l.key] = err;
     }
+    return map;
+  }, [lines]);
+
+  const handleSave = async (closeAfter: boolean) => {
+    if (!companyId) return;
+    if (!canWrite) return void toast.error("Read-only users cannot save returns");
+    if (!customerId) return void toast.error("Please select a customer");
+    if (Object.keys(lineErrors).length > 0) return void toast.error("Fix return quantity errors before saving");
+    const activeLines = lines.filter((l) => l.return_qty > 0);
+    if (activeLines.length === 0) return void toast.error("Enter a return quantity on at least one line");
 
     setSaving(true);
     try {
-      const { refNo } = await nextDocRef(companyId, "return", "RET-");
-      const locId = locationId || lookups?.locations[0]?.id || null;
-      const fullReason = note.trim() ? `${reason}: ${note.trim()}` : reason;
-      const netCredit = Math.max(0, Math.round((taxResult.totalAmountDue - proportionalEwt + Number.EPSILON) * 100) / 100);
+      const { refNo } = await nextDocRef(companyId, "return", "CM-");
+      const locId = restockLocationId || locationId || lookups?.locations[0]?.id || null;
 
-      const { data: retTxn, error } = await supabase
-        .from("transactions")
-        .insert({
-          company_id: companyId,
-          type: "return",
-          ref_no: refNo,
-          txn_date: txnDate,
-          party_type: "customer",
-          party_id: customerId || null,
-          party_name: customerName || null,
-          location_id: locId,
-          parent_txn_id: sourceId,
-          bill_to: billTo,
-          restock,
-          return_reason: fullReason,
-          status: "closed",
-          vatable_sales: taxResult.vatableSales,
-          vat_exempt_sales: taxResult.vatExemptSales,
-          zero_rated_sales: taxResult.zeroRatedSales,
-          vat_amount: taxResult.vatAmount,
-          ewt_amount: proportionalEwt,
-          total: taxResult.totalAmountDue,
-          amount_due: refundMethod === "credit_memo" ? netCredit : 0,
-          notes: `${refundMethod === "credit_memo" ? "Credit memo" : "Refund"} for ${sourceRef} — ${fullReason}`,
-        } as any)
-        .select("id")
-        .single();
-      if (error) throw error;
-
-      const lineRows = active.map((l, idx) => ({
+      const payload: Record<string, unknown> = {
         company_id: companyId,
-        transaction_id: retTxn.id,
+        type: "return",
+        ref_no: refNo,
+        txn_date: txnDate,
+        party_type: "customer",
+        party_id: customerId,
+        party_name: customerName,
+        parent_txn_id: linkedInvoices[0]?.id ?? null,
+        location_id: locId,
+        restock_location_id: locId,
+        credit_handling: creditHandling,
+        status: creditHandling === "customer_credit" ? "open" : "applied",
+        vatable_sales: -totals.netOfVat,
+        vat_amount: -totals.lessVat,
+        wht1_rate: wht1Rate,
+        wht1_amount: totals.wht1Reversal,
+        wht2_rate: wht2Rate,
+        wht2_amount: totals.wht2Reversal,
+        ewt_amount: totals.totalWhtReversal,
+        total: -totals.totalCreditVatInclusive,
+        amount_due: totals.totalCreditToCustomer,
+        balance:
+          creditHandling === "customer_credit"
+            ? totals.totalCreditToCustomer
+            : preview.excessCustomerCredit,
+        customer_notes: customerNotes.trim() || null,
+        comment: comment.trim() || null,
+        notes: comment.trim() || customerNotes.trim() || null,
+      };
+
+      let ins = await supabase.from("transactions").insert(payload as any).select("id").single();
+      if (ins.error && /column .* does not exist/i.test(ins.error.message)) {
+        const fb = { ...payload };
+        delete fb["restock_location_id"];
+        delete fb["credit_handling"];
+        delete fb["wht1_rate"];
+        delete fb["wht1_amount"];
+        delete fb["wht2_rate"];
+        delete fb["wht2_amount"];
+        ins = await supabase.from("transactions").insert(fb as any).select("id").single();
+      }
+      if (ins.error) throw ins.error;
+      const returnId = ins.data.id;
+
+      // Insert return lines
+      const lineRows = activeLines.map((l, idx) => ({
+        company_id: companyId,
+        transaction_id: returnId,
         line_no: idx + 1,
-        item_id: l.item_id,
+        item_id: l.item_id || null,
         description: l.description,
         qty: l.return_qty,
         uom: l.uom,
-        rate: l.rate,
-        amount: Math.round((l.return_qty * l.rate + Number.EPSILON) * 100) / 100,
-        tax_code_id: l.tax_code_id || null,
-        vat_amount: taxResult.lines[idx]?.vat ?? 0,
-        source_line_id: l.id,
-        lot_id: l.lot_id || null,
-        serial_id: l.serial_id || null,
+        rate: l.unit_price,
+        amount: round2(l.return_qty * l.unit_price),
+        tax_code: l.tax_code,
+        source_line_id: l.source_line_id,
+        restock: l.restock,
+        reason: l.reason,
       }));
-      const { error: lErr } = await supabase.from("transaction_lines").insert(lineRows as any);
-      if (lErr) throw lErr;
+      await supabase.from("transaction_lines").insert(lineRows as any);
 
-      // Restock inventory & update qty_returned on source lines
-      for (const l of active) {
-        if (restock && locId && l.item_id) {
+      // Update qty_returned on source invoice lines
+      for (const l of activeLines) {
+        if (l.source_line_id) {
+          await supabase
+            .from("transaction_lines")
+            .update({ qty_returned: roundQty(l.returned_before + l.return_qty, 4) } as any)
+            .eq("id", l.source_line_id);
+        }
+        // Restock inventory
+        if (l.restock && l.item_id && locId) {
           await adjustInventoryLevel({
             companyId,
             itemId: l.item_id,
             locationId: locId,
-            lotId: l.lot_id || null,
-            serialId: l.serial_id || null,
             delta: l.return_qty,
+            unitCost: l.item_cost,
             txnDate,
             txnRef: refNo,
-            transactionId: retTxn.id,
+            transactionId: returnId,
+            eventType: "return",
+            entityType: "customer",
+            entityId: customerId,
+            entityName: customerName,
           });
         }
-        try {
-          await supabase
-            .from("transaction_lines")
-            .update({ qty_returned: roundQty(l.qty_returned + l.return_qty, 4) } as any)
-            .eq("id", l.id);
-        } catch {
-          // Graceful if qty_returned migration not yet applied
+      }
+
+      // Apply credit to linked invoices & recompute balances
+      if (creditHandling === "apply_to_invoice") {
+        for (const invPrev of preview.invoices) {
+          if (invPrev.applied <= 0) continue;
+          await supabase.from("credit_applications" as any).insert({
+            company_id: companyId,
+            credit_id: returnId,
+            invoice_id: invPrev.id,
+            amount: invPrev.applied,
+          });
+          const rpc = await supabase.rpc("recompute_invoice_balance" as any, {
+            p_invoice_id: invPrev.id,
+          });
+          if (rpc.error) {
+            await supabase
+              .from("transactions")
+              .update({
+                balance: invPrev.balance_after,
+                status: invPrev.balance_after <= 0.005 ? "paid" : "partially_paid",
+              } as any)
+              .eq("id", invPrev.id);
+          }
         }
       }
 
-      // Reduce invoice balance if credit memo
-      if (refundMethod === "credit_memo" && fromInvoiceId) {
-        const nextDue = Math.max(0, Math.round((sourceAmountDue - netCredit + Number.EPSILON) * 100) / 100);
-        await supabase
-          .from("transactions")
-          .update({
-            amount_due: nextDue,
-            credit_memo_txn_id: retTxn.id,
-            status: nextDue <= 0 ? "paid" : "open",
-          } as any)
-          .eq("id", fromInvoiceId);
-      }
-
-      await writeAuditLog(companyId, "returned", fromInvoiceId ? "invoice" : "sales_receipt", sourceId, {
-        return_ref: refNo,
-        return_id: retTxn.id,
-        refund_method: refundMethod,
-        total: taxResult.totalAmountDue,
-        message: `Created ${refundMethod === "credit_memo" ? "credit memo" : "refund"} return ${refNo} (₱${peso(taxResult.totalAmountDue)})`,
-      });
-      await writeAuditLog(companyId, "create", "return", retTxn.id, {
+      await writeAuditLog(companyId, "created", "return", returnId, {
         ref_no: refNo,
-        parent_txn_id: sourceId,
+        customer: customerName,
+        credit_to_customer: totals.totalCreditToCustomer,
+        credit_handling: creditHandling,
       });
+
+      qc.invalidateQueries({ queryKey: ["return", companyId] });
+      qc.invalidateQueries({ queryKey: ["invoices", companyId] });
+      qc.invalidateQueries({ queryKey: ["invoice_detail"] });
+      qc.invalidateQueries({ queryKey: ["customer-open-invoices", companyId] });
+      qc.invalidateQueries({ queryKey: ["customer-credits", companyId] });
+      qc.invalidateQueries({ queryKey: ["dashboard", companyId] });
+      qc.invalidateQueries({ queryKey: ["reports"] });
+      qc.invalidateQueries({ queryKey: ["ph_tax_reports", companyId] });
 
       toast.success(`Return ${refNo} saved`);
-      qc.invalidateQueries({ queryKey: ["invoices"] });
-      qc.invalidateQueries({ queryKey: ["sales_receipt"] });
-      qc.invalidateQueries({ queryKey: ["return"] });
-      onSaved(retTxn.id);
+      if (closeAfter) onSaved(returnId);
     } catch (err: any) {
-      toast.error(err?.message ?? "Failed to create return");
+      toast.error(err?.message ?? "Failed to save return");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      <div className="sticky top-0 z-20 flex items-center justify-between border-b bg-card px-4 py-2.5">
+    <div className="flex min-h-screen flex-col bg-surface">
+      {/* Top bar */}
+      <div className="flex items-center justify-between border-b bg-card px-6 py-3">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
+          <Button variant="ghost" size="icon" className="h-8 w-8 rounded-[6px]" onClick={onClose}>
             <X className="h-4 w-4" />
           </Button>
-          <h1 className="text-lg font-medium">Return | {sourceRef || "..."}</h1>
+          <h1 className="text-lg font-semibold">Return</h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={onClose} className="rounded-[6px]">Cancel</Button>
-          <Button size="sm" disabled={saving} onClick={() => void handleSave()} className="rounded-[6px]">
-            {saving ? "Saving..." : "Save return"}
+          <Button variant="outline" size="sm" className="rounded-[6px]" disabled={saving} onClick={() => void handleSave(false)}>
+            Save
+          </Button>
+          <Button size="sm" className="rounded-[6px]" disabled={saving} onClick={() => void handleSave(true)}>
+            Save and close
           </Button>
         </div>
       </div>
 
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 p-4 md:p-6">
-        <div className="grid gap-4 rounded-[10px] border bg-card p-4 md:grid-cols-4">
+      <div className="flex-1 space-y-5 p-6">
+        {/* Header */}
+        <div className="grid grid-cols-1 gap-4 rounded-[10px] border bg-card p-5 md:grid-cols-3">
           <FloatingField label="Date">
             <Input type="date" value={txnDate} onChange={(e) => setTxnDate(e.target.value)} />
           </FloatingField>
-          <FloatingField label="Customer">
-            <Input value={customerName} readOnly className="bg-muted/40" />
+          <FloatingField label="Return reference #">
+            <Input value="Assigned upon save" disabled className="bg-muted/50" />
           </FloatingField>
-          <FloatingField label="Refund method">
-            <SearchableSelect
-              value={refundMethod}
-              options={REFUND_METHODS}
-              clearable={false}
-              onChange={(v) => setRefundMethod((v as "credit_memo" | "refund") || "credit_memo")}
+          <FloatingField label="Customer" required>
+            <CustomerSelect
+              value={customerId}
+              selectedLabel={customerName || undefined}
+              onChange={(id, c?: CustomerOption) => {
+                setCustomerId(id);
+                setCustomerName(c?.name ?? "");
+                setLinkedInvoices([]);
+                setLines([]);
+              }}
             />
           </FloatingField>
-          <FloatingField label="Restock location">
-            <SearchableSelect
+
+          <FloatingField label="Location">
+            <select
               value={locationId}
-              options={lookups?.locations ?? []}
-              disabled={!restock}
-              placeholder="Select location..."
-              onChange={setLocationId}
+              onChange={(e) => {
+                setLocationId(e.target.value);
+                if (!restockLocationId) setRestockLocationId(e.target.value);
+              }}
+              className="h-9 w-full rounded-[6px] border bg-surface px-3 text-sm"
+            >
+              {(lookups?.locations ?? []).map((l) => (
+                <option key={l.id} value={l.id}>{l.name}</option>
+              ))}
+            </select>
+          </FloatingField>
+
+          <FloatingField label="Restock location">
+            <select
+              value={restockLocationId}
+              onChange={(e) => setRestockLocationId(e.target.value)}
+              className="h-9 w-full rounded-[6px] border bg-surface px-3 text-sm"
+            >
+              {(lookups?.locations ?? []).map((l) => (
+                <option key={l.id} value={l.id}>{l.name}</option>
+              ))}
+            </select>
+          </FloatingField>
+
+          <div>
+            <Label className="text-xs text-muted-foreground">Add invoice</Label>
+            <div className="mt-1 flex gap-2">
+              <select
+                value={selectedInvoiceToAdd}
+                disabled={!customerId}
+                onChange={(e) => setSelectedInvoiceToAdd(e.target.value)}
+                className="h-9 flex-1 rounded-[6px] border bg-surface px-2 text-sm"
+              >
+                <option value="">{customerId ? "Select customer invoice…" : "Select customer first"}</option>
+                {(customerInvoicesQ.data ?? []).map((inv: any) => (
+                  <option key={inv.id} value={inv.id}>
+                    {inv.ref_no} · {fmtDate(inv.txn_date)} · Due ₱{peso(Number(inv.amount_due ?? inv.total ?? 0))}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 rounded-[6px]"
+                disabled={!selectedInvoiceToAdd}
+                onClick={() => void loadInvoiceIntoForm(selectedInvoiceToAdd)}
+              >
+                Add
+              </Button>
+            </div>
+          </div>
+
+          <div className="md:col-span-3">
+            <Label className="text-xs text-muted-foreground">Customer notes</Label>
+            <Textarea
+              value={customerNotes}
+              onChange={(e) => setCustomerNotes(e.target.value)}
+              rows={2}
+              className="mt-1 rounded-[6px]"
             />
-          </FloatingField>
-          <FloatingField label="Return reason">
-            <SearchableSelect value={reason} options={REASONS} clearable={false} onChange={(v) => setReason(v || "Other")} />
-          </FloatingField>
-          <FloatingField label="Reason note" className="md:col-span-2">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Additional details..." />
-          </FloatingField>
-          <div className="flex items-end pb-1">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={restock} onCheckedChange={(v) => setRestock(Boolean(v))} />
-              Restock returned items to inventory
-            </label>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-[10px] border bg-card">
-          <table className="w-full border-collapse text-sm">
+        {/* Itemized Lines Grid */}
+        <div className="overflow-auto rounded-[10px] border bg-card">
+          <table className="w-full border-collapse text-xs">
             <thead>
-              <tr className="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
-                <th className="px-3 py-2">Item</th>
-                <th className="px-3 py-2 text-right">Sold</th>
-                <th className="px-3 py-2 text-right">Already returned</th>
-                <th className="px-3 py-2 text-right">Max returnable</th>
-                <th className="w-28 px-3 py-2 text-right">Return qty</th>
-                <th className="px-3 py-2 text-right">Unit price</th>
-                <th className="px-3 py-2 text-right">Credit amount</th>
+              <tr className="border-b bg-surface text-left text-muted-foreground">
+                <th className="px-2 py-2">#</th>
+                <th className="px-2 py-2">Item</th>
+                <th className="px-2 py-2">Description</th>
+                <th className="px-2 py-2 text-right">Invoiced qty</th>
+                <th className="px-2 py-2 text-right">Returned before</th>
+                <th className="w-28 px-2 py-2 text-right">Return qty</th>
+                <th className="w-28 px-2 py-2 text-right">Unit price</th>
+                <th className="px-2 py-2">Tax</th>
+                <th className="px-2 py-2 text-right">Credit amount</th>
+                <th className="px-2 py-2 text-center">Restock</th>
+                <th className="px-2 py-2 text-right">Restock val</th>
+                <th className="px-2 py-2">Reason</th>
+                <th className="px-2 py-2">Apply to invoice</th>
+                <th className="px-2 py-2" />
               </tr>
             </thead>
             <tbody>
-              {lines.map((l, idx) => {
-                const itemLots = (lotsQ.data ?? []).filter((lt) => lt.item_id === l.item_id);
-                const itemSerials = (serialsQ.data ?? []).filter((sr) => sr.item_id === l.item_id);
-                return (
-                  <tr key={l.id} className="border-b last:border-b-0">
-                    <td className="px-3 py-2">
-                      <div className="font-medium">{l.sku ? `${l.sku} — ${l.description}` : l.description}</div>
-                      {l.tracking === "lot" && itemLots.length > 0 && (
-                        <div className="mt-1 w-48">
-                          <SearchableSelect
-                            value={l.lot_id}
-                            options={itemLots.map((x) => ({ id: x.id, name: x.lot_no }))}
-                            placeholder="Lot #..."
-                            className="h-7 text-xs"
-                            onChange={(val) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, lot_id: val } : x)))}
-                          />
-                        </div>
-                      )}
-                      {l.tracking === "serial" && itemSerials.length > 0 && (
-                        <div className="mt-1 w-48">
-                          <SearchableSelect
-                            value={l.serial_id}
-                            options={itemSerials.map((x) => ({ id: x.id, name: x.serial_no }))}
-                            placeholder="Serial #..."
-                            className="h-7 text-xs"
-                            onChange={(val) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, serial_id: val } : x)))}
-                          />
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.qty_sold}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.qty_returned}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.max_returnable}</td>
-                    <td className="px-3 py-2 text-right">
-                      <Input
-                        type="number"
-                        step="any"
-                        min="0"
-                        max={l.max_returnable}
-                        className="h-8 text-right text-xs"
-                        value={l.return_qty || ""}
-                        onChange={(e) => {
-                          const v = Math.max(0, Math.min(l.max_returnable, parseFloat(e.target.value) || 0));
-                          setLines((p) => p.map((x, i) => (i === idx ? { ...x, return_qty: v } : x)));
-                        }}
-                      />
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">₱{peso(l.rate)}</td>
-                    <td className="px-3 py-2 text-right font-medium tabular-nums">
-                      ₱{peso(l.return_qty * l.rate)}
-                    </td>
-                  </tr>
-                );
-              })}
+              {lines.length === 0 ? (
+                <tr>
+                  <td colSpan={14} className="p-8 text-center text-muted-foreground">
+                    Use "Add invoice" above to load invoiced items, or add a manual line.
+                  </td>
+                </tr>
+              ) : (
+                lines.map((l, idx) => {
+                  const err = lineErrors[l.key];
+                  const lineCredit = round2(l.return_qty * l.unit_price);
+                  const restockVal = l.restock ? round2(l.return_qty * l.item_cost) : 0;
+                  return (
+                    <tr key={l.key} className={cn("border-b", idx % 2 === 1 ? "bg-zebra" : "bg-surface")}>
+                      <td className="px-2 py-2">{idx + 1}</td>
+                      <td className="px-2 py-2 font-medium">{l.sku || "—"}</td>
+                      <td className="px-2 py-2 max-w-[160px] truncate">{l.description}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{l.invoiced_qty ?? "—"}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{l.returned_before}</td>
+                      <td className="px-2 py-2">
+                        <Input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={l.return_qty || ""}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            setLines((prev) => prev.map((x) => (x.key === l.key ? { ...x, return_qty: val } : x)));
+                          }}
+                          className={cn("h-7 text-right tabular-nums", err && "border-destructive text-destructive")}
+                        />
+                        {err && <p className="mt-0.5 text-[10px] text-destructive">{err}</p>}
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums">₱{peso(l.unit_price)}</td>
+                      <td className="px-2 py-2">{l.tax_code}</td>
+                      <td className="px-2 py-2 text-right tabular-nums font-medium">₱{peso(lineCredit)}</td>
+                      <td className="px-2 py-2 text-center">
+                        <Checkbox
+                          checked={l.restock}
+                          onCheckedChange={(v) =>
+                            setLines((prev) => prev.map((x) => (x.key === l.key ? { ...x, restock: !!v } : x)))
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums">₱{peso(restockVal)}</td>
+                      <td className="px-2 py-2">
+                        <select
+                          value={l.reason}
+                          onChange={(e) =>
+                            setLines((prev) =>
+                              prev.map((x) => (x.key === l.key ? { ...x, reason: e.target.value as ReturnReason } : x)),
+                            )
+                          }
+                          className="h-7 rounded-[6px] border bg-surface px-1.5 text-xs"
+                        >
+                          {REASONS.map((r) => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        {l.source_ref_no ? `${l.source_ref_no} #${l.source_line_no ?? 1}` : "—"}
+                      </td>
+                      <td className="px-2 py-2">
+                        <button
+                          type="button"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
+          <div className="border-t p-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[6px]"
+              onClick={() =>
+                setLines((prev) => [
+                  ...prev,
+                  {
+                    key: `manual-${Date.now()}`,
+                    source_txn_id: null,
+                    source_ref_no: "",
+                    source_line_id: null,
+                    source_line_no: null,
+                    item_id: "",
+                    sku: "MANUAL",
+                    name: "Manual item",
+                    description: "Manual return line",
+                    uom: "pc",
+                    invoiced_qty: null,
+                    returned_before: 0,
+                    return_qty: 1,
+                    unit_price: 0,
+                    item_cost: 0,
+                    tax_code: "12% S",
+                    restock: true,
+                    reason: "Defective",
+                    rma_ref: "",
+                  },
+                ])
+              }
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" /> Add line
+            </Button>
+          </div>
         </div>
 
-        <div className="ml-auto w-full max-w-sm space-y-1.5 rounded-[10px] border bg-card p-4 text-sm">
-          <div className="flex justify-between"><span className="text-muted-foreground">VATable reversal</span><span>₱{peso(taxResult.vatableSales)}</span></div>
-          <div className="flex justify-between"><span className="text-muted-foreground">VAT 12% reversal</span><span>₱{peso(taxResult.vatAmount)}</span></div>
-          {proportionalEwt > 0 && (
-            <div className="flex justify-between"><span className="text-muted-foreground">Proportional EWT</span><span>-₱{peso(proportionalEwt)}</span></div>
-          )}
-          <div className="flex justify-between border-t pt-2 font-medium">
-            <span>Total credit / refund</span>
-            <span>₱{peso(Math.max(0, taxResult.totalAmountDue - proportionalEwt))}</span>
+        {/* Credit Handling + Totals Card */}
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="space-y-4 rounded-[10px] border bg-card p-5 text-sm">
+            <h3 className="font-semibold">Credit handling</h3>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="creditHandling"
+                  checked={creditHandling === "apply_to_invoice"}
+                  onChange={() => setCreditHandling("apply_to_invoice")}
+                />
+                <span>Apply to invoice balance (reduces open balance; excess becomes customer credit)</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="creditHandling"
+                  checked={creditHandling === "customer_credit"}
+                  onChange={() => setCreditHandling("customer_credit")}
+                />
+                <span>Keep as customer credit (usable in Receive Payment)</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="creditHandling"
+                  checked={creditHandling === "refund"}
+                  onChange={() => setCreditHandling("refund")}
+                />
+                <span>Refund to customer</span>
+              </label>
+            </div>
+
+            {creditHandling === "refund" && (
+              <div className="grid grid-cols-2 gap-3 rounded-[6px] border bg-muted/30 p-3">
+                <div>
+                  <Label className="text-xs">Payment method</Label>
+                  <select
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value)}
+                    className="mt-1 h-8 w-full rounded-[6px] border bg-surface px-2 text-xs"
+                  >
+                    {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-xs">Deposit / Paid from</Label>
+                  <select
+                    value={refundAccount}
+                    onChange={(e) => setRefundAccount(e.target.value)}
+                    className="mt-1 h-8 w-full rounded-[6px] border bg-surface px-2 text-xs"
+                  >
+                    {DEPOSIT_ACCOUNTS.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {customerId && (
+              <div className="space-y-1.5 rounded-[6px] border bg-muted/20 p-3 text-xs">
+                <div className="flex justify-between font-medium">
+                  <span>Customer balance before / after:</span>
+                  <span className="tabular-nums">
+                    ₱{peso(customerBalanceBefore)} → ₱{peso(preview.customerBalanceAfter)}
+                  </span>
+                </div>
+                {preview.invoices.map((inv) => (
+                  <div key={inv.id} className="flex justify-between text-muted-foreground">
+                    <span>Invoice {inv.ref_no} balance before / after:</span>
+                    <span className="tabular-nums">
+                      ₱{peso(inv.balance_before)} → ₱{peso(inv.balance_after)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <Label className="text-xs text-muted-foreground">Comment</Label>
+              <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} className="mt-1 rounded-[6px]" />
+            </div>
+          </div>
+
+          <div className="ml-auto w-full max-w-sm space-y-2 rounded-[10px] border bg-card p-5 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Total credit (VAT Inclusive)</span>
+              <span className="tabular-nums">₱{peso(totals.totalCreditVatInclusive)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Less: VAT</span>
+              <span className="tabular-nums">₱{peso(totals.lessVat)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Amount: Net of VAT</span>
+              <span className="tabular-nums">₱{peso(totals.netOfVat)}</span>
+            </div>
+            {totals.wht1Reversal > 0 && (
+              <div className="flex justify-between text-xs">
+                <span className="text-muted-foreground">Less: Withholding Tax 1 reversal ({wht1Rate}%)</span>
+                <span className="tabular-nums text-destructive">-₱{peso(totals.wht1Reversal)}</span>
+              </div>
+            )}
+            {totals.wht2Reversal > 0 && (
+              <div className="flex justify-between text-xs">
+                <span className="text-muted-foreground">Less: Withholding Tax 2 reversal ({wht2Rate}%)</span>
+                <span className="tabular-nums text-destructive">-₱{peso(totals.wht2Reversal)}</span>
+              </div>
+            )}
+            <div className="flex justify-between border-t pt-2.5 text-base font-bold">
+              <span>TOTAL CREDIT TO CUSTOMER</span>
+              <span className="tabular-nums">₱{peso(totals.totalCreditToCustomer)}</span>
+            </div>
           </div>
         </div>
       </div>
