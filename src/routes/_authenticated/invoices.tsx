@@ -5,7 +5,8 @@ import { ArrowLeft, Ban, ChevronDown, Download, FileSpreadsheet, FileText, Plus,
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
-import { fmtDate, labelize, num, peso } from "@/lib/format";
+import { fmtDate, labelize, num, peso, todayISO } from "@/lib/format";
+import { isInvoiceOverdue } from "@/lib/payments";
 import { writeAuditLog } from "@/lib/txn-lookups";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable, type Column, type FetchArgs } from "@/components/DataTable";
@@ -128,18 +129,51 @@ function InvoicesPage() {
     {
       key: "status",
       header: "Status",
-      cell: (r) => (
-        <div className="flex items-center gap-1.5">
-          <Badge variant={r.voided ? "destructive" : r.status === "paid" ? "secondary" : "outline"}>
-            {r.voided ? "Voided" : labelize(r.status)}
-          </Badge>
-          {r.qb_sync_status === "pending" && <Badge variant="outline">Unsent to QuickBooks</Badge>}
-        </div>
-      ),
+      cell: (r) => {
+        const effBal =
+          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
+            ? Number(r.amount_due ?? r.total ?? 0)
+            : Number(r.balance ?? r.amount_due ?? 0);
+        const overdue = isInvoiceOverdue({
+          dueDate: r.due_date,
+          openBalance: effBal,
+          voided: r.voided,
+          todayIso: todayISO(),
+        });
+        return (
+          <div className="flex items-center gap-1.5">
+            <Badge
+              variant={r.voided ? "destructive" : r.status === "paid" ? "secondary" : "outline"}
+              className={!r.voided && r.status === "paid" ? "border-teal/40 bg-teal/10 text-teal" : undefined}
+            >
+              {r.voided ? "Voided" : labelize(r.status)}
+            </Badge>
+            {overdue && <Badge variant="destructive">Overdue</Badge>}
+            {r.qb_sync_status === "pending" && <Badge variant="outline">Unsent to QuickBooks</Badge>}
+          </div>
+        );
+      },
       csv: (r) => (r.voided ? "void" : r.status),
     },
     { key: "total", header: "Total", sortable: true, cell: (r) => `₱${peso(r.total)}`, csv: (r) => String(r.total) },
-    { key: "due", header: "Balance", cell: (r) => `₱${peso(r.balance ?? r.amount_due)}`, csv: (r) => String(r.balance ?? r.amount_due) },
+    {
+      key: "due",
+      header: "Balance",
+      cell: (r) => {
+        const effBal =
+          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
+            ? Number(r.amount_due ?? r.total ?? 0)
+            : Number(r.balance ?? r.amount_due ?? 0);
+        return `₱${peso(r.voided ? 0 : effBal)}`;
+      },
+      csv: (r) => {
+        const effBal =
+          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
+            ? Number(r.amount_due ?? r.total ?? 0)
+            : Number(r.balance ?? r.amount_due ?? 0);
+        return String(r.voided ? 0 : effBal);
+      },
+    },
   ];
 
   return (

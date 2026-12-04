@@ -93,6 +93,13 @@ function PaymentsPage() {
       toast.success(`Payment ${row.ref_no} voided and invoice balances restored`);
       qc.invalidateQueries({ queryKey: ["payment", companyId] });
       qc.invalidateQueries({ queryKey: ["invoices", companyId] });
+      qc.invalidateQueries({ queryKey: ["invoice_detail"] });
+      qc.invalidateQueries({ queryKey: ["customer-open-invoices", companyId] });
+      qc.invalidateQueries({ queryKey: ["customer-credits", companyId] });
+      qc.invalidateQueries({ queryKey: ["customer"] });
+      qc.invalidateQueries({ queryKey: ["customer_txns"] });
+      qc.invalidateQueries({ queryKey: ["dashboard", companyId] });
+      qc.invalidateQueries({ queryKey: ["reports"] });
       return;
     }
 

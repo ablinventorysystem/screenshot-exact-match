@@ -122,40 +122,47 @@ export function ReceivePaymentForm({
     queryKey: ["customer-open-invoices", companyId, customerId],
     enabled: !!companyId && !!customerId,
     queryFn: async (): Promise<OpenInvoiceItem[]> => {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase
         .from("transactions")
-        .select("id, ref_no, type, txn_date, due_date, party_id, total, amount_due, balance, wht1_amount, wht2_amount, ewt_amount, deposit_amount, voided")
+        .select("id, ref_no, type, txn_date, due_date, party_id, total, amount_due, balance, wht1_amount, wht2_amount, ewt_amount, deposit_amount, status, voided, archived")
         .eq("company_id", companyId)
         .eq("party_id", customerId)
         .eq("voided", false)
+        .eq("archived", false)
         .in("type", ["invoice", "journal_entry"] as any)
-        .gt("balance", 0)
+        .in("status", ["open", "partially_paid"] as any)
         .order("due_date", { ascending: true, nullsFirst: false })
-        .order("txn_date", { ascending: true });
+        .order("txn_date", { ascending: true }) as any);
       if (error) throw error;
 
-      return (data ?? []).map((t: any) => {
-        const netDue = computeInvoiceOpenBalance({
-          total: Number(t.total ?? 0),
-          wht1Amount: Number(t.wht1_amount ?? 0),
-          wht2Amount: Number(t.wht2_amount ?? 0),
-          ewtAmount: Number(t.ewt_amount ?? 0),
-          depositAmount: Number(t.deposit_amount ?? 0),
-          paidAmount: 0,
-        });
-        const openBal = Number(t.balance ?? t.amount_due ?? netDue);
-        return {
-          id: t.id,
-          ref_no: t.ref_no,
-          type: t.type,
-          txn_date: t.txn_date,
-          due_date: t.due_date ?? null,
-          party_id: t.party_id,
-          original_amount: netDue || Number(t.amount_due ?? t.total ?? 0),
-          open_balance: Math.max(0, round2(openBal)),
-          voided: Boolean(t.voided),
-        };
-      });
+      return (data ?? [])
+        .map((t: any) => {
+          const netDue = computeInvoiceOpenBalance({
+            total: Number(t.total ?? 0),
+            wht1Amount: Number(t.wht1_amount ?? 0),
+            wht2Amount: Number(t.wht2_amount ?? 0),
+            ewtAmount: Number(t.ewt_amount ?? 0),
+            depositAmount: Number(t.deposit_amount ?? 0),
+            paidAmount: 0,
+          });
+          const rawBal = Number(t.balance ?? 0);
+          const openBal =
+            t.status === "open" && rawBal === 0 && netDue > 0
+              ? netDue
+              : Math.max(0, round2(rawBal || Number(t.amount_due ?? netDue)));
+          return {
+            id: t.id,
+            ref_no: t.ref_no,
+            type: t.type,
+            txn_date: t.txn_date,
+            due_date: t.due_date ?? null,
+            party_id: t.party_id,
+            original_amount: netDue || Number(t.amount_due ?? t.total ?? 0),
+            open_balance: openBal,
+            voided: Boolean(t.voided),
+          };
+        })
+        .filter((i: OpenInvoiceItem) => i.open_balance > 0);
     },
   });
 
@@ -465,7 +472,14 @@ export function ReceivePaymentForm({
 
       qc.invalidateQueries({ queryKey: ["payment", companyId] });
       qc.invalidateQueries({ queryKey: ["invoices", companyId] });
+      qc.invalidateQueries({ queryKey: ["invoice_detail"] });
       qc.invalidateQueries({ queryKey: ["customer-open-invoices", companyId, customerId] });
+      qc.invalidateQueries({ queryKey: ["customer-credits", companyId, customerId] });
+      qc.invalidateQueries({ queryKey: ["customer", customerId] });
+      qc.invalidateQueries({ queryKey: ["customer_txns", customerId] });
+      qc.invalidateQueries({ queryKey: ["dashboard", companyId] });
+      qc.invalidateQueries({ queryKey: ["reports"] });
+      qc.invalidateQueries({ queryKey: ["ph_tax_reports", companyId] });
       toast.success(`Payment ${refNo} saved`);
       if (closeAfter) {
         onSaved();
@@ -810,6 +824,15 @@ export function ReceivePaymentForm({
                   <tr>
                     <td colSpan={6} className="p-8 text-center text-muted-foreground">
                       Loading open transactions…
+                    </td>
+                  </tr>
+                ) : openInvoicesQ.isError ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-destructive">
+                      <p>Could not load open invoices.</p>
+                      <Button size="sm" variant="outline" className="mt-2" onClick={() => void openInvoicesQ.refetch()}>
+                        Retry
+                      </Button>
                     </td>
                   </tr>
                 ) : pageRows.length === 0 ? (
