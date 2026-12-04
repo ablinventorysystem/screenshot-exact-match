@@ -6,6 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company";
 import { fmtDate, peso, todayISO } from "@/lib/format";
 import { round2 } from "@/lib/ph-tax";
+import { fetchCustomerOpenInvoices } from "@/lib/open-invoices";
+import { ErrorPanel } from "@/components/ErrorPanel";
 import {
   autoApplyOldestFirst,
   computeInvoiceOpenBalance,
@@ -121,49 +123,8 @@ export function ReceivePaymentForm({
   const openInvoicesQ = useQuery({
     queryKey: ["customer-open-invoices", companyId, customerId],
     enabled: !!companyId && !!customerId,
-    queryFn: async (): Promise<OpenInvoiceItem[]> => {
-      const { data, error } = await (supabase
-        .from("transactions")
-        .select("id, ref_no, type, txn_date, due_date, party_id, total, amount_due, balance, wht1_amount, wht2_amount, ewt_amount, deposit_amount, status, voided, archived")
-        .eq("company_id", companyId)
-        .eq("party_id", customerId)
-        .eq("voided", false)
-        .eq("archived", false)
-        .in("type", ["invoice", "journal_entry"] as any)
-        .in("status", ["open", "partially_paid"] as any)
-        .order("due_date", { ascending: true, nullsFirst: false })
-        .order("txn_date", { ascending: true }) as any);
-      if (error) throw error;
-
-      return (data ?? [])
-        .map((t: any) => {
-          const netDue = computeInvoiceOpenBalance({
-            total: Number(t.total ?? 0),
-            wht1Amount: Number(t.wht1_amount ?? 0),
-            wht2Amount: Number(t.wht2_amount ?? 0),
-            ewtAmount: Number(t.ewt_amount ?? 0),
-            depositAmount: Number(t.deposit_amount ?? 0),
-            paidAmount: 0,
-          });
-          const rawBal = Number(t.balance ?? 0);
-          const openBal =
-            t.status === "open" && rawBal === 0 && netDue > 0
-              ? netDue
-              : Math.max(0, round2(rawBal || Number(t.amount_due ?? netDue)));
-          return {
-            id: t.id,
-            ref_no: t.ref_no,
-            type: t.type,
-            txn_date: t.txn_date,
-            due_date: t.due_date ?? null,
-            party_id: t.party_id,
-            original_amount: netDue || Number(t.amount_due ?? t.total ?? 0),
-            open_balance: openBal,
-            voided: Boolean(t.voided),
-          };
-        })
-        .filter((i: OpenInvoiceItem) => i.open_balance > 0);
-    },
+    queryFn: (): Promise<OpenInvoiceItem[]> =>
+      fetchCustomerOpenInvoices(supabase, companyId!, customerId!),
   });
 
   // Fetch customer's available credits (credit memos, returns, or unapplied payments)
@@ -828,11 +789,13 @@ export function ReceivePaymentForm({
                   </tr>
                 ) : openInvoicesQ.isError ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-destructive">
-                      <p>Could not load open invoices.</p>
-                      <Button size="sm" variant="outline" className="mt-2" onClick={() => void openInvoicesQ.refetch()}>
-                        Retry
-                      </Button>
+                    <td colSpan={6} className="p-4">
+                      <ErrorPanel
+                        title="Could not load open invoices."
+                        error={openInvoicesQ.error}
+                        source="transactions (open invoices)"
+                        onRetry={() => void openInvoicesQ.refetch()}
+                      />
                     </td>
                   </tr>
                 ) : pageRows.length === 0 ? (
