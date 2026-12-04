@@ -813,7 +813,7 @@ export function ReceivePaymentForm({
                       openBalance: inv.open_balance,
                       todayIso: today,
                     });
-                    const docLabel = inv.type === "journal_entry" ? "Journal Entry" : "Invoice";
+                    const docLabel = "Invoice";
                     return (
                       <tr key={inv.id} className={cn("border-b", idx % 2 === 1 ? "bg-zebra" : "bg-surface")}>
                         <td className="px-3 py-2">

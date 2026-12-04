@@ -8,6 +8,7 @@ function makeMockClient(batches: Array<{ data: any[] | null; error: any }>) {
     select: () => chain,
     eq: () => chain,
     in: () => chain,
+    gt: () => chain,
     order: () => chain,
     range: vi.fn(async () => {
       const res = batches[callIdx] ?? { data: [], error: null };

@@ -35,8 +35,9 @@ export async function fetchCustomerOpenInvoices(
       .eq("party_id", customerId)
       .eq("voided", false)
       .eq("archived", false)
-      .in("type", ["invoice", "journal_entry"] as any)
-      .in("status", ["open", "partially_paid"] as any)
+      .eq("type", "invoice")
+      .in("payment_status", ["open", "partial"])
+      .gt("balance", 0)
       .order("due_date", { ascending: true, nullsFirst: false })
       .order("txn_date", { ascending: true })
       .range(from, to) as any);

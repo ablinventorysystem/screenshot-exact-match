@@ -32,6 +32,7 @@ interface InvRow {
   party_id: string | null;
   party_name: string | null;
   status: string;
+  payment_status?: string | null;
   voided: boolean;
   archived: boolean;
   qb_sync_status: string;
@@ -86,12 +87,14 @@ function InvoicesPage() {
   const fetchPage = async (a: FetchArgs) => {
     let q = supabase
       .from("transactions")
-      .select("id, ref_no, bir_series_no, txn_date, due_date, party_id, party_name, status, voided, archived, qb_sync_status, total, amount_due, balance", { count: "exact" })
+      .select("id, ref_no, bir_series_no, txn_date, due_date, party_id, party_name, status, payment_status, voided, archived, qb_sync_status, total, amount_due, balance", { count: "exact" })
       .eq("company_id", companyId)
       .eq("type", "invoice");
 
-    if (a.filter === "open") q = q.eq("status", "open").eq("voided", false);
-    else if (a.filter === "paid") q = q.eq("status", "paid");
+    if (a.filter === "open") q = (q as any).eq("payment_status", "open").eq("voided", false);
+    else if (a.filter === "partial") q = (q as any).eq("payment_status", "partial").eq("voided", false);
+    else if (a.filter === "paid") q = (q as any).eq("payment_status", "paid").eq("voided", false);
+    else if (a.filter === "overdue") q = (q as any).in("payment_status", ["open", "partial"]).eq("voided", false).lt("due_date", todayISO());
     else if (a.filter === "voided") q = q.eq("voided", true);
     else if (a.filter === "unsent") q = q.eq("qb_sync_status", "pending");
 
@@ -130,10 +133,24 @@ function InvoicesPage() {
       key: "status",
       header: "Status",
       cell: (r) => {
-        const effBal =
-          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
-            ? Number(r.amount_due ?? r.total ?? 0)
-            : Number(r.balance ?? r.amount_due ?? 0);
+        const amtDue = Number(r.amount_due ?? r.total ?? 0);
+        const rawBal = Number(r.balance ?? amtDue);
+        const effBal = r.voided ? 0 : r.payment_status === "paid" ? 0 : rawBal;
+        const payState = r.voided
+          ? "voided"
+          : r.payment_status === "paid" || (effBal <= 0.005 && amtDue > 0)
+            ? "paid"
+            : r.payment_status === "partial" || (effBal > 0.005 && effBal < amtDue - 0.005)
+              ? "partial"
+              : "open";
+        const chipLabel =
+          payState === "voided"
+            ? "Voided"
+            : payState === "paid"
+              ? "Paid"
+              : payState === "partial"
+                ? "Partially paid"
+                : "Open";
         const overdue = isInvoiceOverdue({
           dueDate: r.due_date,
           openBalance: effBal,
@@ -143,35 +160,29 @@ function InvoicesPage() {
         return (
           <div className="flex items-center gap-1.5">
             <Badge
-              variant={r.voided ? "destructive" : r.status === "paid" ? "secondary" : "outline"}
-              className={!r.voided && r.status === "paid" ? "border-teal/40 bg-teal/10 text-teal" : undefined}
+              variant={payState === "voided" ? "destructive" : payState === "paid" ? "secondary" : "outline"}
+              className={payState === "paid" ? "border-teal/40 bg-teal/10 text-teal" : undefined}
             >
-              {r.voided ? "Voided" : labelize(r.status)}
+              {chipLabel}
             </Badge>
             {overdue && <Badge variant="destructive">Overdue</Badge>}
             {r.qb_sync_status === "pending" && <Badge variant="outline">Unsent to QuickBooks</Badge>}
           </div>
         );
       },
-      csv: (r) => (r.voided ? "void" : r.status),
+      csv: (r) => (r.voided ? "voided" : r.payment_status ?? r.status),
     },
     { key: "total", header: "Total", sortable: true, cell: (r) => `₱${peso(r.total)}`, csv: (r) => String(r.total) },
     {
       key: "due",
       header: "Balance",
       cell: (r) => {
-        const effBal =
-          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
-            ? Number(r.amount_due ?? r.total ?? 0)
-            : Number(r.balance ?? r.amount_due ?? 0);
-        return `₱${peso(r.voided ? 0 : effBal)}`;
+        const effBal = r.voided || r.payment_status === "paid" ? 0 : Number(r.balance ?? r.amount_due ?? 0);
+        return `₱${peso(effBal)}`;
       },
       csv: (r) => {
-        const effBal =
-          r.status === "open" && Number(r.balance ?? 0) === 0 && Number(r.amount_due ?? r.total ?? 0) > 0
-            ? Number(r.amount_due ?? r.total ?? 0)
-            : Number(r.balance ?? r.amount_due ?? 0);
-        return String(r.voided ? 0 : effBal);
+        const effBal = r.voided || r.payment_status === "paid" ? 0 : Number(r.balance ?? r.amount_due ?? 0);
+        return String(effBal);
       },
     },
   ];
