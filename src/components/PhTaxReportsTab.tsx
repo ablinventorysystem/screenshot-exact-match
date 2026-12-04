@@ -47,7 +47,9 @@ export function PhTaxReportsTab({ fromDate, toDate }: { fromDate: string; toDate
   });
 
   const slsRows = useMemo(() => {
-    const txns = (q.data?.txns ?? []).filter((t) => t.type === "invoice" || t.type === "sales_receipt" || t.type === "credit_memo");
+    const txns = (q.data?.txns ?? []).filter(
+      (t) => t.type === "invoice" || t.type === "sales_receipt" || t.type === "credit_memo" || t.type === "return",
+    );
     return txns.map((t: any) => {
       const c = t.party_id ? q.data?.cmap.get(t.party_id) : undefined;
       const taxable = Number(t.vatable_sales);
