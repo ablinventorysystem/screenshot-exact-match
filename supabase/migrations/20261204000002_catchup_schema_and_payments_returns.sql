@@ -139,22 +139,56 @@ begin
 end $$;
 
 -- ============================================================================
--- (b) DATA NORMALIZATION & SAFE UNIQUE INDEXES
+-- (b) TYPE CONVERSIONS, DATA NORMALIZATION & SAFE UNIQUE INDEXES
 -- ============================================================================
 alter table public.transactions drop constraint if exists transactions_bir_series_uniq;
 drop index if exists public.transactions_bir_series_uniq;
 
+do $$
+declare
+  v_type text;
+begin
+  select data_type into v_type
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = 'transactions'
+    and column_name = 'bir_series_no';
+
+  if v_type in ('integer', 'bigint', 'smallint', 'numeric') then
+    begin
+      alter table public.transactions alter column bir_series_no drop identity if exists;
+    exception when others then null;
+    end;
+    alter table public.transactions alter column bir_series_no drop default;
+    alter table public.transactions
+      alter column bir_series_no type text
+      using (case when bir_series_no is null then null else lpad(bir_series_no::text, 7, '0') end);
+  end if;
+end $$;
+
 update public.transactions
 set bir_series_no = null
-where bir_series_no = '' or (type <> 'invoice' and bir_series_no is not null);
+where trim(coalesce(bir_series_no::text, '')) = ''
+   or (type <> 'invoice' and bir_series_no is not null);
 
 do $$
+declare
+  v_dups text;
 begin
   create unique index if not exists transactions_bir_series_uniq
     on public.transactions(company_id, bir_series_no)
     where bir_series_no is not null and type = 'invoice';
 exception when unique_violation then
-  raise notice 'Skipped transactions_bir_series_uniq due to existing duplicate invoice bir_series_no values.';
+  select string_agg(bir_series_no, ', ') into v_dups
+  from (
+    select bir_series_no
+    from public.transactions
+    where bir_series_no is not null and type = 'invoice'
+    group by company_id, bir_series_no
+    having count(*) > 1
+    limit 5
+  ) s;
+  raise notice 'Skipped transactions_bir_series_uniq due to existing duplicate invoice bir_series_no values: %', coalesce(v_dups, 'unknown');
 end $$;
 
 do $$

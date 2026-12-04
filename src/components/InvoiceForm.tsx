@@ -464,7 +464,6 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
     setSaving(true);
     try {
       const finalRef = trimmedRef;
-      const birSeries = extractNumericSeries(finalRef);
 
       const termName = lookups?.terms.find((t) => t.id === termsId)?.name ?? null;
       const repName = lookups?.salesReps.find((r) => r.id === salesRepId)?.name ?? null;
@@ -473,7 +472,7 @@ export function InvoiceForm({ invoiceId, fromSoId, onClose, onSaved }: InvoiceFo
         company_id: companyId,
         type: "invoice",
         ref_no: finalRef,
-        ...(birSeries ? { bir_series_no: birSeries } : {}),
+        bir_series_no: finalRef,
         txn_date: txnDate,
         due_date: dueDate || null,
         party_type: "customer",
